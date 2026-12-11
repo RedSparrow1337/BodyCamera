@@ -148,7 +148,7 @@ namespace BodyCamera
         {
             float now = Time.unscaledTime;
 
-            if (now >= _camUntil || !Plugin.Enabled.Value)
+            if (now >= _camUntil || !Plugin.Running)
                 return;
 
             GameWorld world = Singleton<GameWorld>.Instance;
@@ -196,7 +196,7 @@ namespace BodyCamera
             bool mag = BodyCamMagCheck.CfgEnabled != null && BodyCamMagCheck.CfgEnabled.Value;
             bool connected = CfgConnected != null && CfgConnected.Value;
 
-            if ((!text && !mag && !connected) || !Plugin.Enabled.Value)
+            if ((!text && !mag && !connected) || !Plugin.Running)
                 return false;
 
             if (BodyCamGunCam.Active)

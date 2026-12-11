@@ -141,7 +141,7 @@ namespace BodyCamera
             {
             }
 
-            bool want = alive && started && Plugin.Enabled != null && Plugin.Enabled.Value && volume > 0.001f;
+            bool want = alive && started && Plugin.Running && volume > 0.001f;
 
             if (want && !LoadClips())
                 want = false;

@@ -44,7 +44,7 @@ namespace BodyCamera
 
         internal static bool IsLocalAndActive(ProceduralWeaponAnimation pwa)
         {
-            if (pwa == null || !Plugin.Enabled.Value)
+            if (pwa == null || !Plugin.Running)
                 return false;
 
             var player = Singleton<GameWorld>.Instance?.MainPlayer;
@@ -424,7 +424,8 @@ namespace BodyCamera
         {
             Vector2 o = Plugin.WeaponDeadOffset;
 
-            if (o.sqrMagnitude < 0.0001f || float.IsNaN(o.x) || float.IsNaN(o.y))
+            if (o.sqrMagnitude < 0.0001f || float.IsNaN(o.x) || float.IsNaN(o.y) ||
+                SprintState.IsSprinting(Singleton<GameWorld>.Instance?.MainPlayer))
                 return;
 
             Transform palm = FindRightPalm();

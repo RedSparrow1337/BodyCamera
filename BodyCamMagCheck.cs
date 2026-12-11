@@ -130,7 +130,7 @@ namespace BodyCamera
         {
             get
             {
-                if (CfgEnabled == null || !CfgEnabled.Value || !Plugin.Enabled.Value)
+                if (CfgEnabled == null || !CfgEnabled.Value || !Plugin.Running)
                     return false;
 
                 float now = Time.unscaledTime;
@@ -244,7 +244,7 @@ namespace BodyCamera
 
             try
             {
-                if (((CfgEnabled != null && CfgEnabled.Value) || LookOn) && Plugin.Enabled.Value)
+                if (((CfgEnabled != null && CfgEnabled.Value) || LookOn) && Plugin.Running)
                 {
                     var player = Singleton<GameWorld>.Instance?.MainPlayer;
                     fc = player != null ? player.HandsController as Player.FirearmController : null;

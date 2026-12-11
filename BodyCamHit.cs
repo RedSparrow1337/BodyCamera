@@ -137,7 +137,7 @@ namespace BodyCamera
         {
             try
             {
-                if (Plugin.Enabled == null || !Plugin.Enabled.Value)
+                if (!Plugin.Running)
                     return;
 
                 float k = Plugin.ExplosionImpact != null ? Mathf.Max(0f, Plugin.ExplosionImpact.Value) : 0f;

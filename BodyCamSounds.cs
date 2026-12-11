@@ -604,7 +604,7 @@ namespace BodyCamera
             float now = Time.unscaledTime;
 
             bool inRaid = TrackPlayer(dt);
-            _on = inRaid && Plugin.Enabled != null && Plugin.Enabled.Value;
+            _on = inRaid && Plugin.Running;
 
             if (!_on && !_built)
                 return;

@@ -37,7 +37,7 @@ if (Test-Path $sounds) {
     Write-Host "No sounds folder found ($sounds) - packed without sounds." -ForegroundColor Yellow
 }
 
-Copy-Item (Join-Path $releaseDir "README.txt") $stage
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README.txt") -Destination $stage
 $license = Join-Path $PSScriptRoot "LICENSE"
 if (Test-Path $license) { Copy-Item $license $stage } else { Write-Host "No LICENSE file in the project folder - packed without it." -ForegroundColor Yellow }
 

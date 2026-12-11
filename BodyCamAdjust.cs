@@ -110,8 +110,7 @@ namespace BodyCamera
 
         private static bool InRaid()
         {
-            GameWorld world = Singleton<GameWorld>.Instance;
-            return world != null && world.MainPlayer != null;
+            return Plugin.InRaid;
         }
 
         internal static bool HandleToggleKey()

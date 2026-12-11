@@ -36,7 +36,7 @@ namespace BodyCamera
 
             _pendingAt = -1f;
 
-            if (Plugin.Enabled.Value)
+            if (Plugin.Running)
             {
                 Play(true);
                 Plugin.Log.LogInfo("[BodyCamera] Raid start beep.");

@@ -63,7 +63,7 @@ namespace BodyCamera
 
         internal static bool BlockGameInput
         {
-            get { return Open || _holdInput; }
+            get { return (Open || _holdInput) && Plugin.InRaid; }
         }
 
         internal static bool EatsKeys
@@ -146,6 +146,14 @@ namespace BodyCamera
             if (_holdInput && !Open && (!Input.anyKey || Time.unscaledTime > _holdUntil))
                 _holdInput = false;
 
+            if (!Plugin.InRaid)
+            {
+                if (Open)
+                    ForceClose();
+
+                return;
+            }
+
             if (_capture == null && CfgMenuKey != null && CfgMenuKey.Value != KeyCode.None &&
                 Input.GetKeyDown(CfgMenuKey.Value))
             {
@@ -202,6 +210,16 @@ namespace BodyCamera
 
             SetEventSystem(false);
             KeepCursor();
+        }
+
+        internal static void ForceClose()
+        {
+            if (Open)
+                Hide();
+
+            _holdInput = false;
+            _capture = null;
+            _drag = false;
         }
 
         private static void Hide()
@@ -569,6 +587,9 @@ namespace BodyCamera
 
         internal static void OnGUI()
         {
+            if (Open && !Plugin.InRaid)
+                return;
+
             if (!Open)
                 return;
 
@@ -743,7 +764,7 @@ namespace BodyCamera
                 {
                     GUI.color = on ? Red : new Color(1f, 1f, 1f, debug ? 0.42f : 0.62f);
                     GUI.DrawTextureWithTexCoords(P(new Rect(tr.x + 9f, tr.center.y - 7f, 14f, 14f)), icons,
-                        new Rect(i / 10f, 0f, 0.1f, 1f), true);
+                        new Rect((debug ? 10 : i) / 11f, 0f, 1f / 11f, 1f), true);
                     GUI.color = White;
                 }
 

@@ -31,9 +31,9 @@ namespace BodyCamera
             { Plugin.SecRotation, new[] {
                 new[] { "КАМЕРА", "CAMERA", "Keep Camera Rotation", "Rotation Inertia", "Dead Zone Mode", "Camera Dead Zone", "Weapon Dead Zone", "Camera Look Down Limit", "Lean Roll Strength" } } },
             { Plugin.SecMotion, new[] {
-                new[] { "ОБЩЕЕ", "OVERALL", "Camera Shake Multiplier", "Motion Smoothing" },
+                new[] { "ОБЩЕЕ", "OVERALL", "Camera Shake Multiplier", "Motion Smoothing", "Vibration", "Vibration Smoothing" },
                 new[] { "ШАГИ", "STEPS", "Step Nod", "ADS Step Nod", "Step Roll Strength", "Random Sway", "Idle Shake", "Idle Shake In Motion" },
-                new[] { "ПОВОРОТЫ И НАКЛОН", "TURNS & TILT", "Turn Roll", "Look Shake", "Body Tilt Strength" },
+                new[] { "ПОВОРОТЫ И НАКЛОН", "TURNS & TILT", "Turn Roll", "Body Tilt Strength" },
                 new[] { "ВЫСТРЕЛ", "SHOOTING", "Shot Reaction 1", "Shot Reaction 2" },
                 new[] { "ИМПАКТ", "IMPACTS", "Hit Impact", "Explosion Impact", "Fall Impact" } } },
             { Plugin.SecWeapon, new[] {
@@ -116,6 +116,8 @@ namespace BodyCamera
             { "Lean Roll Strength", new[] { "Крен картинки при наклоне Q / E.", "Picture roll when leaning Q / E." } },
             { "Camera Shake Multiplier", new[] { "Общая сила тряски.", "Overall shake strength." } },
             { "Motion Smoothing", new[] { "Мягкость тряски при ходьбе.", "Softer walking shake." } },
+            { "Vibration", new[] { "Сила мелкой вибрации камеры в движении.", "Strength of the fine camera vibration while moving." } },
+            { "Vibration Smoothing", new[] { "Смягчает только вибрацию камеры.", "Softens the camera vibration only." } },
             { "Step Nod", new[] { "Кивок на каждый шаг.", "Nod on every step." } },
             { "ADS Step Nod", new[] { "Кивок на шаг в прицеле.", "Step nod while aiming." } },
             { "Idle Shake", new[] { "Тряска стоя на месте.", "Shake while standing." } },
@@ -125,10 +127,9 @@ namespace BodyCamera
             { "Fall Impact", new[] { "Тряска при приземлении.", "Shake on landing." } },
             { "Random Sway", new[] { "Случайное блуждание в движении.", "Random sway when moving." } },
             { "Step Roll Strength", new[] { "Качание вбок на каждый шаг.", "Side rock on every step." } },
-            { "Dead Zone Mode", new[] { "Выкл, стоит камера или стоит оружие.", "Off, camera stays or gun stays." } },
+            { "Dead Zone Mode", new[] { "Выкл, камера или оружие. В спринте отключается.", "Off, camera or weapon. Disabled while sprinting." } },
             { "Weapon Dead Zone", new[] { "Камера ходит, оружие стоит (°).", "Camera moves, gun stays (°)." } },
             { "Turn Roll", new[] { "Крен наружу при повороте.", "Roll outward in turns." } },
-            { "Look Shake", new[] { "Дрожание при движении мыши.", "Shake while moving the mouse." } },
             { "Body Tilt Strength", new[] { "Наклон камеры вместе с телом.", "Camera tilts with the body." } },
             { "Shot Reaction 1", new[] { "Реакция камеры на каждый выстрел.", "Camera reaction to every shot." } },
             { "Shot Reaction 2", new[] { "Реакция камеры на каждый выстрел.", "Camera reaction to every shot." } },

@@ -19,7 +19,7 @@ namespace BodyCamera
         Weapon
     }
 
-    [BepInPlugin("BodyCamera", "BodyCamera", "1.0.0")]
+    [BepInPlugin("BodyCamera", "BodyCamera", "1.1.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -54,6 +54,8 @@ namespace BodyCamera
         internal static ConfigEntry<float> WeaponDeadZone;
         internal static ConfigEntry<float> LeanRollStrength;
 
+        internal static ConfigEntry<float> VibrationStrength;
+        internal static ConfigEntry<float> VibrationSmoothing;
         internal static ConfigEntry<float> CameraShakeMultiplier;
         internal static ConfigEntry<float> MotionSmoothing;
         internal static ConfigEntry<float> StepNod;
@@ -61,7 +63,6 @@ namespace BodyCamera
         internal static ConfigEntry<float> RandomSway;
         internal static ConfigEntry<float> StepRollStrength;
         internal static ConfigEntry<float> TurnRoll;
-        internal static ConfigEntry<float> LookShake;
         internal static ConfigEntry<float> CameraLookDownLimit;
         internal static ConfigEntry<float> BodyTiltStrength;
         internal static ConfigEntry<float> ShotReactionStrength;
@@ -286,6 +287,16 @@ namespace BodyCamera
                 "Camera tilt when leaning with Q / E.",
                 new AcceptableValueRange<float>(0.00f, 3.00f), 80, "BodyCam", "Lean Roll Strength");
 
+            VibrationStrength = ConfigMigration.Bind(
+                SecMotion, "Vibration", 0f,
+                "Strength of the fine camera vibration while moving.",
+                new AcceptableValueRange<float>(0f, 2f), 98, SecMotion, "BODYCAM Walk Vibration");
+
+            VibrationSmoothing = ConfigMigration.Bind(
+                SecMotion, "Vibration Smoothing", 0.70f,
+                "Softens the vibration only.",
+                new AcceptableValueRange<float>(0f, 2f), 97, SecMotion, "BODYCAM Walk Smoothing");
+
             CameraShakeMultiplier = ConfigMigration.Bind(
                 SecMotion, "Camera Shake Multiplier", 1.00f,
                 "Overall strength of the walk / run camera motion.",
@@ -330,11 +341,6 @@ namespace BodyCamera
                 SecMotion, "Turn Roll", 2.00f,
                 "The picture tips outward when you turn.",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 85, null, null);
-
-            LookShake = ConfigMigration.Bind(
-                SecMotion, "Look Shake", 2.00f,
-                "The picture shakes a little while you move the mouse (more when fast or running).",
-                new AcceptableValueRange<float>(0.00f, 2.00f), 84, null, null);
 
             BodyTiltStrength = ConfigMigration.Bind(
                 SecMotion, "Body Tilt Strength", 0.50f,
@@ -532,7 +538,7 @@ namespace BodyCamera
             StartCoroutine(BodyCamGunCam.Loop());
 
             Log.LogInfo(
-                "[BodyCamera] Loaded 1.0.0. Toggle key: " + ToggleKey.Value + ".");
+                "[BodyCamera] Loaded 1.1.0. Toggle key: " + ToggleKey.Value + ".");
         }
 
         private static readonly List<ModulePatch> _cameraPatches =
@@ -543,7 +549,7 @@ namespace BodyCamera
 
         private static void SyncPatches()
         {
-            bool camera = Enabled.Value;
+            bool camera = Running;
             bool weapon = camera && WeaponReady &&
                 (IdleMotionStrength.Value > 0.0001f ||
                  WalkMotionStrength.Value > 0.0001f ||
@@ -635,7 +641,27 @@ namespace BodyCamera
 
         private void Update()
         {
+            bool inRaid = InRaid;
+
+            if (inRaid != _wasInRaid)
+            {
+                _wasInRaid = inRaid;
+
+                if (!inRaid)
+                    BodyCamMenu.ForceClose();
+
+                SyncPatches();
+            }
+
             BodyCamMenu.Tick();
+
+            if (!inRaid)
+            {
+                UpdateWeaponReady();
+                BodyCamBeep.Tick();
+                BodyCamAdjust.Tick();
+                return;
+            }
 
             if (!BodyCamMenu.EatsKeys && Input.GetKeyDown(ToggleKey.Value))
             {
@@ -688,6 +714,44 @@ namespace BodyCamera
 
         internal static GameWorld StartedWorld;
         internal static float GameStartTime = -1f;
+
+        private static int _inRaidFrame = -1;
+        private static bool _inRaid;
+
+        internal static bool InRaid
+        {
+            get
+            {
+                if (_inRaidFrame == Time.frameCount)
+                    return _inRaid;
+
+                _inRaidFrame = Time.frameCount;
+                _inRaid = false;
+
+                try
+                {
+                    GameWorld world = Singleton<GameWorld>.Instance;
+                    var player = world != null ? world.MainPlayer : null;
+
+                    _inRaid = player != null &&
+                              world.GetType().Name.IndexOf("Hideout", StringComparison.Ordinal) < 0 &&
+                              player.GetType().Name.IndexOf("Hideout", StringComparison.Ordinal) < 0;
+                }
+                catch
+                {
+                    _inRaid = false;
+                }
+
+                return _inRaid;
+            }
+        }
+
+        internal static bool Running
+        {
+            get { return Enabled != null && Enabled.Value && InRaid; }
+        }
+
+        private static bool _wasInRaid;
 
         private static GameWorld _raidWorld;
         private static float _weaponSeenTime = -1f;
@@ -841,6 +905,10 @@ namespace BodyCamera
         internal int Shot2Frame = -1;
 
         internal int PendingSteps;
+        internal float PendingStepTime;
+        internal BodyCamVibration Vibration;
+        internal float CameraStepStart = float.NegativeInfinity;
+        internal float CameraStepInterval = BodyCamLateUpdatePatch.StepTemplateDuration;
         internal int StepCount;
         internal float StepTime = 10f;
         internal float StepInterval = 0.667f;
@@ -1207,12 +1275,16 @@ namespace BodyCamera
                     "[BodyCamera] Footstep events received: step motion is synced to Tarkov footsteps.");
             }
 
+            float stepTime = Time.unscaledTime;
             foreach (var pair in States)
             {
                 var state = pair.Value;
 
                 if (state != null && state.Active)
+                {
                     state.PendingSteps++;
+                    state.PendingStepTime = stepTime;
+                }
             }
 
             BodyCamLens.OnFootstep();
@@ -1301,7 +1373,7 @@ namespace BodyCamera
             {
                 var state = GetState(__instance);
 
-                if (!state.Active || !Plugin.Enabled.Value)
+                if (!state.Active || !Plugin.Running)
                     return;
 
                 if (!state.HasLastTarkovState)
@@ -1327,7 +1399,7 @@ namespace BodyCamera
             {
                 var current = GetState(__instance);
 
-                bool enabled = Plugin.Enabled.Value;
+                bool enabled = Plugin.Running;
 
                 if (enabled != current.Active)
                 {
@@ -1472,10 +1544,11 @@ namespace BodyCamera
 
                 var weaponAnimation = player.ProceduralWeaponAnimation;
 
+                bool sprinting = SprintState.IsSprinting(player);
                 bool actualAds =
                     weaponAnimation != null &&
                     weaponAnimation.IsAiming &&
-                    !SprintState.IsSprinting(player);
+                    !sprinting;
 
                 if (!current.HasAimingState)
                 {
@@ -1744,66 +1817,78 @@ namespace BodyCamera
                         current.GunDeadPitch = cameraUp;
                     }
 
-                    DeadZoneMode dzMode = Plugin.DeadZoneModeCfg.Value;
-                    float deadZone = (dzMode == DeadZoneMode.Camera ? Mathf.Max(0f, Plugin.CameraDeadZone.Value) : 0f) *
-                                     (1f - Mathf.Clamp01(current.AdsBlend));
-                    float dzDt = Mathf.Max(Time.unscaledDeltaTime, 0.0001f);
-
-                    float aimYawStep = Mathf.DeltaAngle(current.DeadLastYaw, targetYaw);
-                    float aimPitchStep = cameraUp - current.DeadLastPitch;
-                    float aimSpeed = Mathf.Sqrt(aimYawStep * aimYawStep + aimPitchStep * aimPitchStep) / dzDt;
-                    current.DeadLastYaw = targetYaw;
-                    current.DeadLastPitch = cameraUp;
-
-                    float stillTarget = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2f, 8f, aimSpeed));
-                    current.DeadStill = Mathf.MoveTowards(
-                        current.DeadStill,
-                        stillTarget,
-                        dzDt * (stillTarget > current.DeadStill ? 4f : 20f));
-
-                    float dzYaw = Mathf.DeltaAngle(current.DeadYaw, targetYaw);
-                    float dzPitch = cameraUp - current.DeadPitch;
-                    float dzLen = Mathf.Sqrt(dzYaw * dzYaw + dzPitch * dzPitch);
-
-                    if (dzLen > deadZone)
+                    if (sprinting)
                     {
-                        float dzK = (dzLen - deadZone) / dzLen;
-                        current.DeadYaw += dzYaw * dzK;
-                        current.DeadPitch += dzPitch * dzK;
-                        dzYaw -= dzYaw * dzK;
-                        dzPitch -= dzPitch * dzK;
+                        current.DeadYaw = current.GunDeadYaw = targetYaw;
+                        current.DeadPitch = current.GunDeadPitch = cameraUp;
+                        current.DeadLastYaw = targetYaw;
+                        current.DeadLastPitch = cameraUp;
+                        current.DeadStill = 0f;
+                        Plugin.WeaponDeadOffset = Vector2.zero;
                     }
-
-                    float back = (1f - Mathf.Exp(-dzDt / 0.35f)) * current.DeadStill;
-                    current.DeadYaw += dzYaw * back;
-                    current.DeadPitch += dzPitch * back;
-
-                    current.DeadYaw = Mathf.Repeat(current.DeadYaw, 360f);
-
+                    else
                     {
-                        float gunZone = (dzMode == DeadZoneMode.Weapon ? Mathf.Max(0f, Plugin.WeaponDeadZone.Value) : 0f) *
-                                        (1f - Mathf.Clamp01(current.AdsBlend));
+                        DeadZoneMode dzMode = Plugin.DeadZoneModeCfg.Value;
+                        float deadZone = (dzMode == DeadZoneMode.Camera ? Mathf.Max(0f, Plugin.CameraDeadZone.Value) : 0f) *
+                                         (1f - Mathf.Clamp01(current.AdsBlend));
+                        float dzDt = Mathf.Max(Time.unscaledDeltaTime, 0.0001f);
 
-                        float gYaw = Mathf.DeltaAngle(current.GunDeadYaw, targetYaw);
-                        float gPitch = cameraUp - current.GunDeadPitch;
-                        float gLen = Mathf.Sqrt(gYaw * gYaw + gPitch * gPitch);
+                        float aimYawStep = Mathf.DeltaAngle(current.DeadLastYaw, targetYaw);
+                        float aimPitchStep = cameraUp - current.DeadLastPitch;
+                        float aimSpeed = Mathf.Sqrt(aimYawStep * aimYawStep + aimPitchStep * aimPitchStep) / dzDt;
+                        current.DeadLastYaw = targetYaw;
+                        current.DeadLastPitch = cameraUp;
 
-                        if (gLen > gunZone)
+                        float stillTarget = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2f, 8f, aimSpeed));
+                        current.DeadStill = Mathf.MoveTowards(
+                            current.DeadStill,
+                            stillTarget,
+                            dzDt * (stillTarget > current.DeadStill ? 4f : 20f));
+
+                        float dzYaw = Mathf.DeltaAngle(current.DeadYaw, targetYaw);
+                        float dzPitch = cameraUp - current.DeadPitch;
+                        float dzLen = Mathf.Sqrt(dzYaw * dzYaw + dzPitch * dzPitch);
+
+                        if (dzLen > deadZone)
                         {
-                            float gK = (gLen - gunZone) / gLen;
-                            current.GunDeadYaw += gYaw * gK;
-                            current.GunDeadPitch += gPitch * gK;
-                            gYaw -= gYaw * gK;
-                            gPitch -= gPitch * gK;
+                            float dzK = (dzLen - deadZone) / dzLen;
+                            current.DeadYaw += dzYaw * dzK;
+                            current.DeadPitch += dzPitch * dzK;
+                            dzYaw -= dzYaw * dzK;
+                            dzPitch -= dzPitch * dzK;
                         }
 
-                        current.GunDeadYaw += gYaw * back;
-                        current.GunDeadPitch += gPitch * back;
-                        current.GunDeadYaw = Mathf.Repeat(current.GunDeadYaw, 360f);
+                        float back = (1f - Mathf.Exp(-dzDt / 0.35f)) * current.DeadStill;
+                        current.DeadYaw += dzYaw * back;
+                        current.DeadPitch += dzPitch * back;
 
-                        Plugin.WeaponDeadOffset = new Vector2(
-                            Mathf.DeltaAngle(targetYaw, current.GunDeadYaw),
-                            current.GunDeadPitch - cameraUp);
+                        current.DeadYaw = Mathf.Repeat(current.DeadYaw, 360f);
+
+                        {
+                            float gunZone = (dzMode == DeadZoneMode.Weapon ? Mathf.Max(0f, Plugin.WeaponDeadZone.Value) : 0f) *
+                                            (1f - Mathf.Clamp01(current.AdsBlend));
+
+                            float gYaw = Mathf.DeltaAngle(current.GunDeadYaw, targetYaw);
+                            float gPitch = cameraUp - current.GunDeadPitch;
+                            float gLen = Mathf.Sqrt(gYaw * gYaw + gPitch * gPitch);
+
+                            if (gLen > gunZone)
+                            {
+                                float gK = (gLen - gunZone) / gLen;
+                                current.GunDeadYaw += gYaw * gK;
+                                current.GunDeadPitch += gPitch * gK;
+                                gYaw -= gYaw * gK;
+                                gPitch -= gPitch * gK;
+                            }
+
+                            current.GunDeadYaw += gYaw * back;
+                            current.GunDeadPitch += gPitch * back;
+                            current.GunDeadYaw = Mathf.Repeat(current.GunDeadYaw, 360f);
+
+                            Plugin.WeaponDeadOffset = new Vector2(
+                                Mathf.DeltaAngle(targetYaw, current.GunDeadYaw),
+                                current.GunDeadPitch - cameraUp);
+                        }
                     }
 
                     Quaternion followRotation =
@@ -1878,6 +1963,7 @@ namespace BodyCamera
                     current,
                     player,
                     playerTransform,
+                    sprinting,
                     out shakePosition,
                     out shakePitch,
                     out shakeYaw,
@@ -1891,6 +1977,22 @@ namespace BodyCamera
                     ref shakePitch,
                     ref shakeYaw,
                     ref shakeRoll);
+
+                float vibrationStrength = Plugin.VibrationStrength.Value * Plugin.CameraShakeMultiplier.Value;
+                if (vibrationStrength > 0f && !gunCam && !thirdWanted && third <= 0.001f &&
+                    !player.IsInPronePose && player.MovementContext != null)
+                {
+                    Vector3 vibration = current.Vibration.Update(player.Velocity, player.MovementContext.IsGrounded,
+                        vibrationStrength, Plugin.VibrationSmoothing.Value, Time.unscaledTime, Time.unscaledDeltaTime);
+                    vibration *= 1f - Mathf.Clamp01(current.AdsBlend);
+                    shakePitch += vibration.x;
+                    shakeYaw += vibration.y;
+                    shakeRoll += vibration.z;
+                }
+                else
+                {
+                    current.Vibration = default;
+                }
 
                 Vector3 shotReaction = EvaluateShotReaction(current);
 
@@ -1907,15 +2009,6 @@ namespace BodyCamera
                 shakePitch += impact.x;
                 shakeYaw += impact.y;
                 shakeRoll += impact.z;
-
-                Vector3 lookShake = BodyCamLookShake.Update(
-                    gameYaw, cameraUp, current.SmoothedVelocity.magnitude,
-                    Mathf.Max(0f, Plugin.LookShake.Value) *
-                    Mathf.Lerp(1f, 0.3f, Mathf.Clamp01(current.AdsBlend)));
-
-                shakePitch += lookShake.x;
-                shakeYaw += lookShake.y;
-                shakeRoll += lookShake.z;
 
                 float shakeK = Mathf.Lerp(1f, Mathf.Max(0f, Plugin.ThirdPersonShake.Value), third);
 
@@ -2038,7 +2131,6 @@ namespace BodyCamera
             state.TurnYawRate = 0f;
             state.TurnRoll = 0f;
             state.TurnRollVel = 0f;
-            BodyCamLookShake.Reset();
             BodyCamHandling.Reset();
             state.RollHoldTimer = 0f;
             ClearReactions(state);
@@ -2061,6 +2153,9 @@ namespace BodyCamera
             state.IdleWeight = 0f;
             state.IdleShake = Vector3.zero;
             state.PendingSteps = 0;
+            state.Vibration = default;
+            state.CameraStepStart = float.NegativeInfinity;
+            state.CameraStepInterval = StepTemplateDuration;
             state.StepCount = 0;
             state.StepTime = 10f;
             state.StepInterval = StepTemplateDuration;
@@ -2080,6 +2175,7 @@ namespace BodyCamera
             BodyCamState state,
             Player player,
             Transform playerTransform,
+            bool sprinting,
             out Vector3 position,
             out float pitch,
             out float yaw,
@@ -2170,8 +2266,6 @@ namespace BodyCamera
             float rightSpeed =
                 Vector3.Dot(state.SmoothedVelocity, bodyRight);
 
-            bool sprinting = SprintState.IsSprinting(player);
-
             float nodAds = Mathf.Clamp01(state.AdsBlend);
             float nodStrength =
                 Mathf.Lerp(
@@ -2206,7 +2300,8 @@ namespace BodyCamera
             float stepLength =
                 Mathf.Lerp(0.55f, 0.95f, walk01) + 0.75f * run01;
 
-            if (state.PendingSteps > 0)
+            bool receivedFootstep = state.PendingSteps > 0;
+            if (receivedFootstep)
             {
                 state.PendingSteps = 0;
                 state.LastRealStepTime = Time.unscaledTime;
@@ -2253,7 +2348,15 @@ namespace BodyCamera
 
                 state.StepCount++;
                 state.StepTime = 0f;
+            }
 
+            // Estimated steps still drive weapon cadence. Camera phase follows sound events only.
+            if (receivedFootstep && (speed > 0.05f || player.Velocity.sqrMagnitude > 0.0025f))
+            {
+                float interval = state.PendingStepTime - state.CameraStepStart;
+                if (interval > 0.2f && interval < 1.2f)
+                    state.CameraStepInterval = Mathf.Lerp(state.CameraStepInterval, interval, 0.5f);
+                state.CameraStepStart = state.PendingStepTime;
                 state.StepAmp = nodSize * UnityEngine.Random.Range(0.7f, 1.3f);
 
                 float speedAmp = Mathf.Lerp(0.45f, 1f, walk01) + 0.4f * run01;
@@ -2270,11 +2373,9 @@ namespace BodyCamera
             _gunStepStamp = Time.time;
 
             float stepDuration =
-                Mathf.Clamp(state.StepInterval, 0.25f, 0.9f);
+                Mathf.Clamp(state.CameraStepInterval, 0.25f, 0.9f);
 
-            float u = state.StepCount > 0
-                ? Mathf.Clamp01(state.StepTime / stepDuration)
-                : 1f;
+            float u = Mathf.Clamp01((Time.unscaledTime - state.CameraStepStart) / stepDuration);
 
             float targetUp =
                 SamplePhase(StepPitchUpCurve, u) / StepCurveSpan *
@@ -3351,7 +3452,7 @@ namespace BodyCamera
                         string sec = pair.Key.Section;
 
                         if (sec == "BodyCam" || sec == "Reactions" || sec == "Weapon" ||
-                            sec == "Wind" || sec == "Debug" ||
+                            sec == "Wind" || sec == "Debug" || sec == "10. Head Cam" ||
                             (sec.Length > 2 && char.IsDigit(sec[0]) && sec[1] == '.'))
                             stale.Add(pair.Key);
                     }

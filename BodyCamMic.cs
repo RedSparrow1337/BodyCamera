@@ -42,7 +42,7 @@ namespace BodyCamera
             {
                 bool inRaid = Singleton<GameWorld>.Instance?.MainPlayer != null;
 
-                if (inRaid && Plugin.Enabled != null && Plugin.Enabled.Value && CfgMic != null)
+                if (inRaid && Plugin.Running && CfgMic != null)
                     target = Mathf.Clamp01(CfgMic.Value);
             }
             catch

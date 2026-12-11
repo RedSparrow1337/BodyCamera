@@ -1,5 +1,6 @@
 param(
-    [string]$SptRoot = "D:\SPT"
+    [string]$SptRoot = "D:\SPT",
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +28,11 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not (Test-Path $builtDll)) {
     throw "Build succeeded but output DLL was not found: $builtDll"
+}
+
+if ($BuildOnly) {
+    Get-Item -LiteralPath $builtDll | Select-Object FullName, Length, LastWriteTime
+    return
 }
 
 New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null

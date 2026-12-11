@@ -176,7 +176,7 @@ namespace BodyCamera
         internal static bool IsActive()
         {
             if (_shadersFailed || CfgEnabled == null || !CfgEnabled.Value ||
-                Plugin.Enabled == null || !Plugin.Enabled.Value)
+                !Plugin.Running)
                 return false;
 
             var world = Singleton<GameWorld>.Instance;

@@ -108,6 +108,7 @@ namespace BodyCamera
         internal static void Toggle()
         {
             On = !On;
+
             Plugin.Log.LogInfo("[BodyCamera] Weapon camera " + (On ? "ON" : "OFF"));
         }
 
