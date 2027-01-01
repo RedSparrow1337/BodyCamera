@@ -3,9 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
-using BepInEx;
 using BepInEx.Configuration;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace BodyCamera
@@ -36,7 +35,7 @@ namespace BodyCamera
         private static readonly string[] Sections =
         {
             Plugin.SecGeneral, Plugin.SecPosition, Plugin.SecRotation, Plugin.SecMotion,
-            Plugin.SecWeapon, Plugin.SecOverlay, Plugin.SecLens, Plugin.SecSounds,
+            Plugin.SecWeapon, Plugin.SecOverlay, Plugin.SecSounds,
             Plugin.SecBody, Plugin.SecDebug
         };
 
@@ -50,14 +49,14 @@ namespace BodyCamera
         private static bool _holdInput;
         private static float _holdUntil;
         private static Behaviour _eventSystem;
-        private static string _version;
+        private static CursorLockMode _previousLock;
+        private static bool _previousCursor;
 
         private static bool _drag;
         private static Vector2 _dragOffset;
         private static float _scroll;
         private static float _contentH;
 
-        internal static Rect PanelPixels;
 
         internal static bool Open { get; private set; }
 
@@ -91,17 +90,17 @@ namespace BodyCamera
                 null, 86, null, null);
 
             CfgLanguage = ConfigMigration.Bind(
-                Plugin.SecGeneral, "Menu Language", "EN",
+                Plugin.SecGeneral, "Menu Language", "RU",
                 "Menu language (switched in the menu header).",
                 new AcceptableValueList<string>("EN", "RU"), 3, null, null);
 
             CfgPosX = ConfigMigration.Bind(
-                Plugin.SecGeneral, "Menu Position X", 0.5f,
+                Plugin.SecGeneral, "Menu Position X", 0.6691176f,
                 "Menu position on the screen (drag the menu by its header).",
                 new AcceptableValueRange<float>(0f, 1f), 2, null, null);
 
             CfgPosY = ConfigMigration.Bind(
-                Plugin.SecGeneral, "Menu Position Y", 0.5f,
+                Plugin.SecGeneral, "Menu Position Y", 0.63278687f,
                 "Menu position on the screen (drag the menu by its header).",
                 new AcceptableValueRange<float>(0f, 1f), 1, null, null);
 
@@ -119,7 +118,7 @@ namespace BodyCamera
             return "Profile " + slot + " Key";
         }
 
-        internal static void Register(string section, string key, int order, ConfigEntryBase entry)
+        internal static void Register(string section, string key, ConfigEntryBase entry)
         {
             if (entry == null || Array.IndexOf(Hidden, key) >= 0)
                 return;
@@ -196,6 +195,8 @@ namespace BodyCamera
 
         private static void Show()
         {
+            _previousLock = Cursor.lockState;
+            _previousCursor = Cursor.visible;
             Open = true;
             _holdInput = true;
             _capture = null;
@@ -251,6 +252,8 @@ namespace BodyCamera
 
             _dirty = false;
             SetEventSystem(true);
+            Cursor.lockState = _previousLock;
+            Cursor.visible = _previousCursor;
         }
 
         private static void KeepCursor()
@@ -266,9 +269,7 @@ namespace BodyCamera
                 if (!on)
                 {
                     _eventSystem = null;
-                    Type t = Type.GetType("UnityEngine.EventSystems.EventSystem, UnityEngine.UI");
-                    PropertyInfo p = t != null ? t.GetProperty("current", BindingFlags.Static | BindingFlags.Public) : null;
-                    var es = p != null ? p.GetValue(null, null) as Behaviour : null;
+                    var es = UnityEngine.EventSystems.EventSystem.current;
 
                     if (es != null && es.enabled)
                     {
@@ -339,7 +340,6 @@ namespace BodyCamera
             return new Color(c.r, c.g, c.b, a);
         }
         private static readonly Color BgPlain = new Color(0.047f, 0.039f, 0.039f, 0.88f);
-        private static readonly Color GlassTint = new Color(0.20f, 0.18f, 0.18f, 1f);
         private static readonly Color White = Color.white;
         private static readonly Color Text1 = Hex(0xf4efea);
         private static readonly Color Line = new Color(1f, 1f, 1f, 0.07f);
@@ -362,7 +362,6 @@ namespace BodyCamera
         private static Texture2D _icons;
         private static bool _iconsFailed;
         private static Font _fontReg;
-        private static Font _fontSemi;
         private static Font _fontSym;
         private static GUIStyle _ui;
         private static GUIStyle _fieldStyle;
@@ -393,7 +392,6 @@ namespace BodyCamera
             try
             {
                 _fontReg = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Arial" }, 14);
-                _fontSemi = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI Semibold", "Segoe UI", "Arial" }, 14);
                 _fontSym = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI Symbol", "Segoe UI", "Arial" }, 14);
             }
             catch (Exception ex)
@@ -539,7 +537,7 @@ namespace BodyCamera
             if (string.IsNullOrEmpty(s))
                 return 0f;
 
-            Style(size, semi ? _fontSemi : _fontReg, bold ? FontStyle.Bold : FontStyle.Normal, c);
+            Style(size, _fontReg, (semi || bold) ? FontStyle.Bold : FontStyle.Normal, c);
             _content.text = s;
             Vector2 sz = _ui.CalcSize(_content);
 
@@ -555,7 +553,7 @@ namespace BodyCamera
             if (string.IsNullOrEmpty(s))
                 return 0f;
 
-            Style(size, semi ? _fontSemi : _fontReg, bold ? FontStyle.Bold : FontStyle.Normal, White);
+            Style(size, _fontReg, (semi || bold) ? FontStyle.Bold : FontStyle.Normal, White);
             _content.text = s;
             return _ui.CalcSize(_content).x / _s;
         }
@@ -587,10 +585,7 @@ namespace BodyCamera
 
         internal static void OnGUI()
         {
-            if (Open && !Plugin.InRaid)
-                return;
-
-            if (!Open)
+            if (!Open || !Plugin.InRaid)
                 return;
 
             Event e = Event.current;
@@ -601,16 +596,13 @@ namespace BodyCamera
             KeepCursor();
             EnsureStyles();
 
-            bool toTexture = e.type == EventType.Repaint && BodyCamLens.IsActive();
-            RenderTexture prev = RenderTexture.active;
+            int oldDepth = GUI.depth;
             Matrix4x4 oldMatrix = GUI.matrix;
             Color oldColor = GUI.color;
 
             try
             {
-                if (toTexture)
-                    BodyCamLens.BeginMenu();
-
+                GUI.depth = -10000;
                 GUI.matrix = Matrix4x4.identity;
                 _s = Mathf.Max(0.5f, Mathf.Min(Screen.height / 1080f, Screen.width / 1200f));
                 _origin = Vector2.zero;
@@ -618,18 +610,15 @@ namespace BodyCamera
                 float vw = Screen.width / _s;
                 float vh = Screen.height / _s;
                 Rect win = WindowRect(vw, vh);
-                PanelPixels = P(win);
 
-                DrawWindow(win, vw, vh, e, toTexture);
+                DrawWindow(win, vw, vh, e);
             }
             finally
             {
                 _origin = Vector2.zero;
                 GUI.matrix = oldMatrix;
                 GUI.color = oldColor;
-
-                if (toTexture)
-                    RenderTexture.active = prev;
+                GUI.depth = oldDepth;
             }
         }
 
@@ -645,7 +634,7 @@ namespace BodyCamera
                 W, H);
         }
 
-        private static void DrawWindow(Rect win, float vw, float vh, Event e, bool lens)
+        private static void DrawWindow(Rect win, float vw, float vh, Event e)
         {
             int lang = Lang;
 
@@ -658,17 +647,7 @@ namespace BodyCamera
                 e.Use();
             }
 
-            Texture blur = lens ? BodyCamLens.MenuBlur : null;
-
-            if (blur != null)
-            {
-                GUI.color = White;
-                GUI.DrawTexture(P(win), blur, ScaleMode.StretchToFill, true, 0f, GlassTint, 0f, Radius * _s);
-            }
-            else
-            {
-                Fill(win, lens ? new Color(BgPlain.r, BgPlain.g, BgPlain.b, 1f) : BgPlain, Radius);
-            }
+            Fill(win, BgPlain, Radius);
 
             var hdr = new Rect(win.x, win.y, win.width, HeaderH);
             HLine(win.x, win.y + HeaderH, win.width, HeaderLine);
@@ -682,7 +661,7 @@ namespace BodyCamera
             x += Vcr("BODY", x, cy, 17f, Text1);
             x += Vcr("CAMERA", x, cy, 17f, Red);
             x += Vcr(" ]", x, cy, 17f, Red);
-            Text("v" + Version(), x + 8f, cy + 1f, 10.5f, A(0.45f));
+            Text("v" + Loader.ReleaseVersion, x + 8f, cy + 1f, 10.5f, A(0.45f));
 
             var close = new Rect(win.xMax - 12f - 20f, cy - 10f, 20f, 20f);
             Fill(close, A(0.06f), 5f);
@@ -763,8 +742,10 @@ namespace BodyCamera
                 if (icons != null)
                 {
                     GUI.color = on ? Red : new Color(1f, 1f, 1f, debug ? 0.42f : 0.62f);
+                    // Preserve the original atlas cells for sound, body and debug.
+                    int icon = debug ? 10 : i >= 6 ? i + 1 : i;
                     GUI.DrawTextureWithTexCoords(P(new Rect(tr.x + 9f, tr.center.y - 7f, 14f, 14f)), icons,
-                        new Rect((debug ? 10 : i) / 11f, 0f, 1f / 11f, 1f), true);
+                        new Rect(icon / 11f, 0f, 1f / 11f, 1f), true);
                     GUI.color = White;
                 }
 
@@ -1405,23 +1386,6 @@ namespace BodyCamera
             return def + ": " + (s.Length > 0 ? s : BodyCamMenuText.Empty[lang]);
         }
 
-        private static string Version()
-        {
-            if (_version != null)
-                return _version;
-
-            try
-            {
-                var a = (BepInPlugin)Attribute.GetCustomAttribute(typeof(Plugin), typeof(BepInPlugin));
-                _version = a != null ? a.Version.ToString() : "";
-            }
-            catch
-            {
-                _version = "";
-            }
-
-            return _version;
-        }
     }
 
     internal sealed class BodyCamMenuInputPatch : ModulePatch

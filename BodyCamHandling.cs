@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
@@ -49,8 +48,6 @@ namespace BodyCamera
         private static Vector3 _returnFrom;
         private static Vector3 _out;
 
-        private static FieldInfo _typeField;
-        private static bool _typeLookup;
         private static int _logged;
 
         internal static void BindConfig()
@@ -212,7 +209,7 @@ namespace BodyCamera
 
         private static Kind CurrentKind(Player player)
         {
-            var fc = player != null ? player.HandsController as Player.FirearmController : null;
+            var fc = player != null ? player.HandsController?.TryCast<Player.FirearmController>() : null;
 
             if (fc == null)
                 return Kind.None;
@@ -225,20 +222,20 @@ namespace BodyCamera
             if (op == null)
                 return Kind.None;
 
-            var util = op as Player.FirearmController.UtilityOperation;
+            var util = op?.TryCast<Player.FirearmController.UtilityOperation>();
 
             if (util != null)
             {
-                switch (UtilityType(util))
+                switch (util._utilityOperationType)
                 {
-                    case 1: return Kind.Inspect;
-                    case 2: return Kind.Chamber;
-                    case 3: return Kind.Magazine;
+                    case Player.FirearmController.UtilityOperation.EUtilityType.ExamineWeapon: return Kind.Inspect;
+                    case Player.FirearmController.UtilityOperation.EUtilityType.CheckChamber: return Kind.Chamber;
+                    case Player.FirearmController.UtilityOperation.EUtilityType.CheckMagazine: return Kind.Magazine;
                     default: return Kind.None;
                 }
             }
 
-            string name = op.GetType().Name;
+            string name = op.GetIl2CppType().Name;
 
             if (name.IndexOf("Reload", StringComparison.Ordinal) >= 0 &&
                 name.IndexOf("AfterFire", StringComparison.Ordinal) < 0 &&
@@ -253,23 +250,6 @@ namespace BodyCamera
             }
 
             return Kind.None;
-        }
-
-        private static int UtilityType(Player.FirearmController.UtilityOperation op)
-        {
-            if (!_typeLookup)
-            {
-                _typeLookup = true;
-                _typeField = typeof(Player.FirearmController.UtilityOperation).GetField(
-                    "_utilityOperationType",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            }
-
-            if (_typeField == null)
-                return 0;
-
-            object v = _typeField.GetValue(op);
-            return v != null ? Convert.ToInt32(v) : 0;
         }
 
         private static readonly Clip[] RifleEmpty =

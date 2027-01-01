@@ -1,41 +1,44 @@
 param(
-    [string]$SptRoot = "D:\SPT",
+    [string]$SptRoot = 'D:\SPT5',
     [switch]$BuildOnly
 )
-
-$ErrorActionPreference = "Stop"
-
-$version = "?"
-$pluginCs = Join-Path $PSScriptRoot "Plugin.cs"
-if (Test-Path $pluginCs) {
-    $m = Select-String -Path $pluginCs -Pattern 'BepInPlugin\("[^"]*",\s*"[^"]*",\s*"([^"]+)"\)' | Select-Object -First 1
-    if ($m) { $version = $m.Matches[0].Groups[1].Value }
+$ErrorActionPreference = 'Stop'
+$SptRoot = (Resolve-Path -LiteralPath $SptRoot).Path
+if (!(Test-Path -LiteralPath (Join-Path $SptRoot 'BepInEx\interop\Assembly-CSharp.dll'))) {
+    throw 'Missing SPT interop libraries. Run SPT 5.0.1 once to generate them.'
 }
-
-$pluginDir = Join-Path $SptRoot "BepInEx\plugins\BodyCamera"
-$builtDll = Join-Path $PSScriptRoot "bin\Release\netstandard2.1\BodyCamera.dll"
-$targetDll = Join-Path $pluginDir "BodyCamera.dll"
-
-if (-not (Test-Path (Join-Path $SptRoot "BepInEx\core\BepInEx.dll"))) {
-    throw "SPT root not found or BepInEx.dll missing: $SptRoot"
+dotnet build (Join-Path $PSScriptRoot 'BodyCamera.csproj') -c Release "-p:SptRoot=$SptRoot" -p:NuGetAudit=false
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+$dll = Join-Path $PSScriptRoot 'bin\Release\net10.0\BodyCamera.dll'
+& (Join-Path $PSScriptRoot 'Verify.ps1') -SptRoot $SptRoot -Dll $dll
+if ($BuildOnly) { return }
+if (Get-Process -Name EscapeFromTarkov -ErrorAction SilentlyContinue) { throw 'Close EscapeFromTarkov first.' }
+$dir = Join-Path $SptRoot 'BepInEx\plugins\BodyCamera'
+$config = Join-Path $SptRoot 'BepInEx\config'
+if (Test-Path -LiteralPath $dir) {
+    $backupDir = Join-Path (Split-Path $PSScriptRoot -Parent) 'Backups'
+    New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+    $backup = Join-Path $backupDir ("BodyCamera-" + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip')
+    $archive = [IO.Compression.ZipFile]::Open($backup, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $files = @(Get-ChildItem -LiteralPath $dir -File -Recurse)
+        $files += @(Get-ChildItem -LiteralPath $config -Filter 'BodyCamera*.cfg' -File -ErrorAction SilentlyContinue)
+        foreach ($file in $files) {
+            $entry = [IO.Path]::GetRelativePath($SptRoot, $file.FullName).Replace('\','/')
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry) | Out-Null
+        }
+    } finally { $archive.Dispose() }
+    Write-Output "Backup $backup"
 }
-
-Write-Host "Building BodyCamera $version..." -ForegroundColor Cyan
-dotnet build (Join-Path $PSScriptRoot "BodyCamera.csproj") -c Release -p:SptRoot="$SptRoot"
-if ($LASTEXITCODE -ne 0) {
-    throw "Build failed. The game DLL was not replaced."
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Copy-Item -LiteralPath $dll -Destination $dir -Force
+foreach ($file in 'README.md','CHANGELOG.md','LICENSE') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $dir -Force
 }
-
-if (-not (Test-Path $builtDll)) {
-    throw "Build succeeded but output DLL was not found: $builtDll"
+foreach ($asset in 'icon.png','sounds') {
+    $target = Join-Path $dir $asset
+    if (!(Test-Path -LiteralPath $target)) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Assets/$asset") -Destination $dir -Recurse
+    }
 }
-
-if ($BuildOnly) {
-    Get-Item -LiteralPath $builtDll | Select-Object FullName, Length, LastWriteTime
-    return
-}
-
-New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null
-Copy-Item $builtDll $targetDll -Force
-Write-Host "Installed BodyCamera $version to: $targetDll" -ForegroundColor Green
-Get-Item $targetDll | Select-Object FullName, Length, LastWriteTime
+Write-Output "Installed $dir\BodyCamera.dll"

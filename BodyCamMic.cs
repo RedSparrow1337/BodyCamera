@@ -8,6 +8,7 @@ namespace BodyCamera
 {
     internal sealed class BodyCamMic : MonoBehaviour
     {
+        public BodyCamMic(System.IntPtr ptr) : base(ptr) { }
         internal static ConfigEntry<float> CfgMic;
 
         internal static void BindConfig()
@@ -175,7 +176,7 @@ namespace BodyCamera
             _gainStep = 0.0;
         }
 
-        private void OnAudioFilterRead(float[] data, int channels)
+        private void OnAudioFilterRead(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<float> data, int channels)
         {
             _calls++;
 
@@ -344,6 +345,7 @@ namespace BodyCamera
 
     internal sealed class BodyCamMicDriver : MonoBehaviour
     {
+        public BodyCamMicDriver(System.IntPtr ptr) : base(ptr) { }
         private void Update()
         {
             BodyCamMic.Tick();

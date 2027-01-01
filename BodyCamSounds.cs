@@ -1,3 +1,4 @@
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -12,6 +13,7 @@ namespace BodyCamera
 {
     internal sealed class BodyCamSounds : MonoBehaviour
     {
+        public BodyCamSounds(System.IntPtr ptr) : base(ptr) { }
         internal static ConfigEntry<bool> CfgWind;
         internal static ConfigEntry<float> CfgWindVolume;
         internal static ConfigEntry<bool> CfgTurn;
@@ -49,7 +51,7 @@ namespace BodyCamera
                 null, 80, null, null);
 
             CfgStepVolume = ConfigMigration.Bind(
-                Plugin.SecSounds, "Step Sounds Volume", 0.08f,
+                Plugin.SecSounds, "Step Sounds Volume", 0.19999999f,
                 "Step sounds volume.",
                 new AcceptableValueRange<float>(0f, 3f), 75, null, null);
 
@@ -239,7 +241,8 @@ namespace BodyCamera
                 }
             }
 
-            Plugin.Log.LogInfo("[BodyCamera] Sounds: " + files + " files in " + _sets.Count + " sets (" + root + ").");
+            if (Plugin.DebugLogging.Value)
+                Plugin.Log.LogInfo("[BodyCamera] Sounds: " + files + " files in " + _sets.Count + " sets (" + root + ").");
         }
 
         private void LoadSome()
@@ -256,6 +259,7 @@ namespace BodyCamera
             }
         }
 
+        [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
         private List<AudioClip> Set(string name)
         {
             List<AudioClip> list;
@@ -474,11 +478,13 @@ namespace BodyCamera
         private readonly List<Pending> _pending = new List<Pending>();
         private readonly Dictionary<string, int> _lastPick = new Dictionary<string, int>();
 
+        [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
         private LoopLayer Loop(string set)
         {
             return new LoopLayer { Set = set, Src = NewSource(true) };
         }
 
+        [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
         private SequenceLayer Sequence(string set, float delay)
         {
             return new SequenceLayer { Set = set, Delay = delay, Src = NewSource(false) };
@@ -683,6 +689,7 @@ namespace BodyCamera
             }
         }
 
+        [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
         private void Fire(Pending p)
         {
             if (p.Clip == null || _oneShots.Count == 0)
@@ -832,7 +839,7 @@ namespace BodyCamera
             _hasLastLook = true;
         }
 
-        private readonly RaycastHit[] _hits = new RaycastHit[16];
+        private readonly Il2CppStructArray<RaycastHit> _hits = new(16);
 
         private float RoofDistance()
         {
@@ -870,43 +877,7 @@ namespace BodyCamera
             }
         }
 
-        private static PropertyInfo _mcProp;
-        private static PropertyInfo _poseProp;
-        private static bool _poseLookedUp;
-
-        private static float PoseLevel(Player player)
-        {
-            try
-            {
-                if (!_poseLookedUp)
-                {
-                    _poseLookedUp = true;
-                    _mcProp = typeof(Player).GetProperty("MovementContext",
-                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-                    if (_mcProp != null)
-                        _poseProp = _mcProp.PropertyType.GetProperty("PoseLevel",
-                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-                    if (_poseProp == null)
-                        Plugin.Log.LogWarning("[BodyCamera] MovementContext.PoseLevel not found; crouch step sounds use the walk set.");
-                }
-
-                if (_poseProp == null || player == null)
-                    return 1f;
-
-                object mc = _mcProp.GetValue(player, null);
-
-                if (mc == null)
-                    return 1f;
-
-                return Convert.ToSingle(_poseProp.GetValue(mc, null));
-            }
-            catch
-            {
-                return 1f;
-            }
-        }
+        private static float PoseLevel(Player player) => player != null ? player.PoseLevel : 1f;
 
         private void OnDestroy()
         {

@@ -1,48 +1,47 @@
-param(
-    [string]$SptRoot = "D:\SPT"
-)
-
-$ErrorActionPreference = "Stop"
-
-$version = "?"
-$m = Select-String -Path (Join-Path $PSScriptRoot "Plugin.cs") -Pattern 'BepInPlugin\("[^"]*",\s*"[^"]*",\s*"([^"]+)"\)' | Select-Object -First 1
-if ($m) { $version = $m.Matches[0].Groups[1].Value }
-
-$pluginDir = Join-Path $SptRoot "BepInEx\plugins\BodyCamera"
-$dll = Join-Path $pluginDir "BodyCamera.dll"
-$sounds = Join-Path $pluginDir "sounds"
-
-if (-not (Test-Path $dll)) { throw "BodyCamera.dll not found: $dll (run build.ps1 first)" }
-
-$bytes = [System.IO.File]::ReadAllBytes($dll)
-$needle = "Loaded $version."
-$u0 = [System.Text.Encoding]::Unicode.GetString($bytes)
-$u1 = [System.Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
-if (-not ($u0.Contains($needle) -or $u1.Contains($needle))) { throw "The installed DLL is not version $version - run build.ps1 first." }
-
-$releaseDir = Join-Path $PSScriptRoot "Release"
-$stage = Join-Path $releaseDir "BodyCamera-$version"
-$zip = Join-Path $releaseDir "BodyCamera-$version.zip"
-
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-if (Test-Path $zip) { Remove-Item $zip -Force }
-
-$target = Join-Path $stage "BepInEx\plugins\BodyCamera"
-New-Item -ItemType Directory -Path $target -Force | Out-Null
-Copy-Item $dll $target
-
-if (Test-Path $sounds) {
-    Copy-Item $sounds $target -Recurse
-} else {
-    Write-Host "No sounds folder found ($sounds) - packed without sounds." -ForegroundColor Yellow
+param([string]$SptRoot = 'D:\SPT5')
+$ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'build.ps1') -SptRoot $SptRoot -BuildOnly
+$release = Join-Path $PSScriptRoot 'Release'
+New-Item -ItemType Directory -Force -Path $release | Out-Null
+$assets = Join-Path $PSScriptRoot 'Assets'
+$dll = Join-Path $PSScriptRoot 'bin/Release/net10.0/BodyCamera.dll'
+$version = [Reflection.AssemblyName]::GetAssemblyName($dll).Version.ToString(3)
+$name = "BodyCamera-$version-SPT-5.0.1"
+$sounds = @(Get-ChildItem (Join-Path $assets 'sounds') -Recurse -File -Filter '*.wav' | Sort-Object FullName)
+if ($sounds.Count -ne 208 -or !(Test-Path -LiteralPath (Join-Path $assets 'icon.png'))) { throw 'Incomplete release assets.' }
+$zip = Join-Path $release "$name.zip"
+$stream = [IO.File]::Create($zip)
+try {
+    $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $prefix = 'BepInEx/plugins/BodyCamera/'
+        function Add-PluginFile([string]$Path, [string]$Name) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $Path, $prefix + $Name) | Out-Null
+        }
+        Add-PluginFile $dll 'BodyCamera.dll'
+        foreach ($file in 'README.md','CHANGELOG.md','LICENSE') {
+            Add-PluginFile (Join-Path $PSScriptRoot $file) $file
+        }
+        $icon = Join-Path $assets 'icon.png'
+        Add-PluginFile $icon 'icon.png'
+        foreach ($wav in $sounds) {
+            Add-PluginFile $wav.FullName ([IO.Path]::GetRelativePath($assets, $wav.FullName).Replace('\','/'))
+        }
+    } finally { $archive.Dispose() }
+} finally { $stream.Dispose() }
+$source = Join-Path $release "$name-source.zip"
+$files = Get-ChildItem -LiteralPath $PSScriptRoot -File -Force | Where-Object {
+    $_.Extension -in '.cs','.csproj','.ps1','.md','.png','.wav' -or $_.Name -in 'LICENSE','.gitignore'
 }
-
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README.txt") -Destination $stage
-$license = Join-Path $PSScriptRoot "LICENSE"
-if (Test-Path $license) { Copy-Item $license $stage } else { Write-Host "No LICENSE file in the project folder - packed without it." -ForegroundColor Yellow }
-
-Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
-
-Write-Host "Release folder: $stage" -ForegroundColor Green
-Write-Host "Archive:        $zip" -ForegroundColor Green
-Get-Item $zip | Select-Object FullName, Length, LastWriteTime
+$sourceZip = [IO.Compression.ZipArchive]::new([IO.File]::Create($source), [IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($file in @($files) + @($sounds) + @(Get-Item -LiteralPath $icon)) {
+        $path = [IO.Path]::GetRelativePath($PSScriptRoot, $file.FullName).Replace('\','/')
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($sourceZip, $file.FullName, $path) | Out-Null
+    }
+} finally { $sourceZip.Dispose() }
+$hashFile = Join-Path $release "$name-SHA256.txt"
+Get-FileHash -LiteralPath $zip,$source -Algorithm SHA256 | ForEach-Object {
+    $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path)
+} | Set-Content -LiteralPath $hashFile -Encoding ascii
+Get-Item -LiteralPath $zip,$source,$hashFile | Select-Object FullName,Length

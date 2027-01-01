@@ -1,10 +1,11 @@
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.Animations;
 using EFT.InventoryLogic;
 using BepInEx.Configuration;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace BodyCamera
@@ -17,30 +18,9 @@ namespace BodyCamera
 
         private static float _holdBlend;
 
-        private sealed class SwayProfile
-        {
-            public float MuzzleFallback;
-        }
-
-        private static readonly SwayProfile LongGun = new SwayProfile
-        {
-            MuzzleFallback = 0.75f
-        };
-
-        private static readonly SwayProfile PistolGun = new SwayProfile
-        {
-            MuzzleFallback = 0.5f
-        };
-
         private static float _swaySpeed;
-        private static float _vertSpeed;
         private static Vector3 _lastPlayerPos;
         private static bool _hasLastPlayerPos;
-
-        private static SwayProfile CurrentProfile()
-        {
-            return _handsIsPistol ? PistolGun : LongGun;
-        }
 
         internal static bool IsLocalAndActive(ProceduralWeaponAnimation pwa)
         {
@@ -152,7 +132,7 @@ namespace BodyCamera
 
         internal static bool IsPistolInHands(Player player)
         {
-            var fc = player != null ? player.HandsController as Player.FirearmController : null;
+            var fc = player != null ? player.HandsController?.TryCast<Player.FirearmController>() : null;
             Weapon w = fc != null ? fc.Weapon : null;
 
             if (w == null)
@@ -213,17 +193,13 @@ namespace BodyCamera
 
             TypeCache[key] = type;
 
-            Plugin.Log.LogInfo(
-                "[BodyCamera] Weapon type " + type + " for weapon " + key +
-                " (class '" + weapon.WeapClass + "', caliber '" + caliber + "').");
+            if (Plugin.DebugLogging.Value)
+                Plugin.Log.LogInfo(
+                    "[BodyCamera] Weapon type " + type + " for weapon " + key +
+                    " (class '" + weapon.WeapClass + "', caliber '" + caliber + "').");
 
             return type;
         }
-
-        private static FieldInfo _fireportField;
-        private static PropertyInfo _fireportProp;
-        private static FieldInfo _bifacialOriginal;
-        private static bool _fireportLookup;
 
         private static void TickInertia(float dt)
         {
@@ -253,10 +229,6 @@ namespace BodyCamera
                 _inertiaAngle = Vector2.zero;
         }
 
-        private static PropertyInfo _bonesProp;
-        private static FieldInfo _palmField;
-        private static FieldInfo _palmOriginal;
-        private static bool _palmLookup;
         private static int _palmFrame = -1;
         private static Transform _palmCached;
 
@@ -268,56 +240,7 @@ namespace BodyCamera
                 return _palmCached;
 
             _palmFrame = frame;
-            _palmCached = null;
-
-            try
-            {
-                var player = Singleton<GameWorld>.Instance?.MainPlayer;
-
-                if (player == null)
-                    return null;
-
-                const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
-                if (!_palmLookup)
-                {
-                    _palmLookup = true;
-                    _bonesProp = typeof(Player).GetProperty("PlayerBones", all);
-
-                    if (_bonesProp != null)
-                    {
-                        _palmField = _bonesProp.PropertyType.GetField("RightPalm", all);
-
-                        if (_palmField != null && !typeof(Transform).IsAssignableFrom(_palmField.FieldType))
-                            _palmOriginal = _palmField.FieldType.GetField("Original", all);
-                    }
-
-                    if (_palmField == null)
-                        Plugin.Log.LogWarning("[BodyCamera] Right palm not found, Wrist Kick turns around the weapon root.");
-                }
-
-                if (_bonesProp == null || _palmField == null)
-                    return null;
-
-                object bones = _bonesProp.GetValue(player, null);
-
-                if (bones == null)
-                    return null;
-
-                object palm = _palmField.GetValue(bones);
-
-                if (palm == null)
-                    return null;
-
-                _palmCached = _palmOriginal != null
-                    ? _palmOriginal.GetValue(palm) as Transform
-                    : palm as Transform;
-            }
-            catch (System.Exception)
-            {
-                _palmCached = null;
-            }
-
+            _palmCached = Singleton<GameWorld>.Instance?.MainPlayer?.PlayerBones?.RightPalm;
             return _palmCached;
         }
 
@@ -337,46 +260,12 @@ namespace BodyCamera
             return _muzzleCached;
         }
 
-        private static Transform LookupMuzzle()
+        private static Transform LookupMuzzle() =>
+            Singleton<GameWorld>.Instance?.MainPlayer?.Fireport?.Original;
+
+        private static Vector3 MuzzlePivot(Transform v)
         {
-            var player = Singleton<GameWorld>.Instance?.MainPlayer;
-
-            if (player == null)
-                return null;
-
-            const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
-            if (!_fireportLookup)
-            {
-                _fireportLookup = true;
-                _fireportProp = typeof(Player).GetProperty("Fireport", all);
-
-                if (_fireportProp == null)
-                    _fireportField = typeof(Player).GetField("Fireport", all);
-
-                System.Type t = _fireportProp != null ? _fireportProp.PropertyType
-                    : _fireportField != null ? _fireportField.FieldType : null;
-
-                if (t != null)
-                    _bifacialOriginal = t.GetField("Original", all);
-
-                if (_bifacialOriginal == null)
-                    Plugin.Log.LogWarning("[BodyCamera] Fireport not found, weapon inertia uses a fixed pivot.");
-            }
-
-            if (_bifacialOriginal == null)
-                return null;
-
-            object fp = _fireportProp != null
-                ? _fireportProp.GetValue(player, null)
-                : _fireportField.GetValue(player);
-
-            return fp != null ? _bifacialOriginal.GetValue(fp) as Transform : null;
-        }
-
-        private static Vector3 MuzzlePivot(Transform v, SwayProfile profile)
-        {
-            float fallback = profile != null ? profile.MuzzleFallback : InertiaMuzzleFallback;
+            const float fallback = InertiaMuzzleFallback;
 
             Transform muzzle = FindMuzzle();
             Vector3 pivot = muzzle != null
@@ -408,7 +297,7 @@ namespace BodyCamera
 
             float roll = SoftLimit(a.x * InertiaRollPerDeg, InertiaRollMax);
 
-            Vector3 pivot = MuzzlePivot(v, null);
+            Vector3 pivot = MuzzlePivot(v);
 
             Quaternion r =
                 Quaternion.AngleAxis(a.x, v.up) *
@@ -422,6 +311,9 @@ namespace BodyCamera
 
         private static void ApplyWeaponDeadZone(Transform root, Transform v)
         {
+            // This patch can run before the camera has processed a perspective change.
+            if (CameraClearance.SkipDeadZone(Plugin.ThirdPerson && !BodyCamGunCam.Active, Plugin.ThirdWeight))
+                return;
             Vector2 o = Plugin.WeaponDeadOffset;
 
             if (o.sqrMagnitude < 0.0001f || float.IsNaN(o.x) || float.IsNaN(o.y) ||
@@ -503,7 +395,6 @@ namespace BodyCamera
                 _holdBlend, holdingBreath ? 1f : 0f, dt * 4f);
 
             _swaySpeed = Mathf.Lerp(_swaySpeed, rawSpeed, 1f - Mathf.Exp(-8f * dt));
-            _vertSpeed = Mathf.Lerp(_vertSpeed, verticalSpeed, 1f - Mathf.Exp(-6f * dt));
 
             bool airborne = verticalSpeed > Mathf.Max(2.5f, 1.2f * _swaySpeed);
 
@@ -540,7 +431,7 @@ namespace BodyCamera
 
             var player = Singleton<GameWorld>.Instance?.MainPlayer;
 
-            if (player == null || player.HandsController != controller)
+            if (player == null || !Interop.Same(player.HandsController, controller))
                 return;
 
             _savedPos = _deltaRoot.position;
@@ -577,13 +468,11 @@ namespace BodyCamera
         {
             Clear();
             ClearDelta();
-            BodyCamRecoilProbe.Flush();
             BodyCamMagCheck.Reset();
             _overlapRestored = false;
             _hasLastPlayerPos = false;
             BodyCamGunMotion.Reset();
             _swaySpeed = 0f;
-            _vertSpeed = 0f;
             _muzzleFrame = -1;
             _muzzleCached = null;
             _palmFrame = -1;
@@ -621,8 +510,6 @@ namespace BodyCamera
 
             _hasDelta = false;
             _hasRecoilDelta = false;
-
-            BodyCamRecoilProbe.Sample(pwa);
 
             Tick(pwa);
 
@@ -723,43 +610,13 @@ namespace BodyCamera
         private static int _cornerHitsDbg;
         private static int _lastCornerFrame = -1;
         private static float _cornerNextLog;
-        private static int _cornerMask;
-        private static bool _cornerMaskLookup;
-        private static readonly RaycastHit[] _cornerHits = new RaycastHit[8];
-
-        private static int CornerMask()
-        {
-            if (_cornerMaskLookup)
-                return _cornerMask;
-
-            _cornerMaskLookup = true;
-            _cornerMask = Physics.DefaultRaycastLayers;
-
-            try
-            {
-                var type = typeof(Player).Assembly.GetType("LayersMaskController");
-                var field = type != null
-                    ? type.GetField("HighPolyWithTerrainMask", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                    : null;
-                object value = field != null ? field.GetValue(null) : null;
-
-                if (value is LayerMask)
-                    _cornerMask = ((LayerMask)value).value;
-                else if (value is int)
-                    _cornerMask = (int)value;
-            }
-            catch
-            {
-            }
-
-            return _cornerMask;
-        }
+        private static readonly Il2CppStructArray<RaycastHit> _cornerHits = new(8);
 
         private static bool CornerBlocked(Vector3 from, Vector3 dir, float reach, float radius, Transform self)
         {
             int n = radius > 0f
-                ? Physics.SphereCastNonAlloc(from, radius, dir, _cornerHits, reach, CornerMask(), QueryTriggerInteraction.Ignore)
-                : Physics.RaycastNonAlloc(from, dir, _cornerHits, reach, CornerMask(), QueryTriggerInteraction.Ignore);
+                ? Physics.SphereCastNonAlloc(from, radius, dir, _cornerHits, reach, Interop.SceneMask, QueryTriggerInteraction.Ignore)
+                : Physics.RaycastNonAlloc(from, dir, _cornerHits, reach, Interop.SceneMask, QueryTriggerInteraction.Ignore);
 
             for (int i = 0; i < n; i++)
             {
@@ -813,10 +670,7 @@ namespace BodyCamera
 
             _cornerHitsDbg = hits;
 
-            if (hits != 0)
-                _cornerTarget = Mathf.Clamp(-hits / (float)CornerLanes, -1f, 1f);
-            else
-                _cornerTarget += (0f - _cornerTarget) * Mathf.Clamp01(dt * 4f);
+            _cornerTarget = CameraClearance.CornerTarget(hits, CornerLanes, _cornerTarget, dt);
 
             float goal = on ? _cornerTarget : 0f;
 
@@ -968,39 +822,9 @@ namespace BodyCamera
             new System.Collections.Generic.HashSet<string>();
         private static readonly System.Collections.Generic.List<string> _shoveDrop =
             new System.Collections.Generic.List<string>();
-        private static readonly RaycastHit[] _shoveHits = new RaycastHit[24];
-        private static readonly RaycastHit[] _shoveLos = new RaycastHit[16];
-        private static int _shoveMask;
-        private static bool _shoveMaskLookup;
+        private static readonly Il2CppStructArray<RaycastHit> _shoveHits = new(24);
+        private static readonly Il2CppStructArray<RaycastHit> _shoveLos = new(16);
         private static bool _shoveFailed;
-
-        private static int ShoveMask()
-        {
-            if (_shoveMaskLookup)
-                return _shoveMask;
-
-            _shoveMaskLookup = true;
-            _shoveMask = Physics.DefaultRaycastLayers;
-
-            try
-            {
-                var type = typeof(Player).Assembly.GetType("LayersMaskController");
-                var field = type != null
-                    ? type.GetField("HitColliderMask", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                    : null;
-                object value = field != null ? field.GetValue(null) : null;
-
-                if (value is LayerMask)
-                    _shoveMask = ((LayerMask)value).value;
-                else if (value is int)
-                    _shoveMask = (int)value;
-            }
-            catch
-            {
-            }
-
-            return _shoveMask;
-        }
 
         private static void ResetShove()
         {
@@ -1044,7 +868,7 @@ namespace BodyCamera
                 bool on = Plugin.MuzzleShove != null && Plugin.MuzzleShove.Value &&
                           player != null &&
                           _aimTarget < 0.5f && Plugin.ThirdWeight < 0.5f &&
-                          player.HandsController is Player.FirearmController;
+                          player.HandsController?.TryCast<Player.FirearmController>() != null;
 
                 if (!on)
                 {
@@ -1084,7 +908,7 @@ namespace BodyCamera
                 look.Normalize();
 
                 int n = Physics.SphereCastNonAlloc(from, ShoveRadius, look, _shoveHits, ShoveRange,
-                    ShoveMask(), QueryTriggerInteraction.Ignore);
+                    Interop.HitMask, QueryTriggerInteraction.Ignore);
 
                 float best = float.MaxValue;
                 Player target = null;
@@ -1114,7 +938,7 @@ namespace BodyCamera
 
                     Player p = gw.GetAlivePlayerByProfileID(id);
 
-                    if (p == null || ReferenceEquals(p, player) || !p.IsAI)
+                    if (p == null || Interop.Same(p, player) || !p.IsAI)
                         continue;
 
                     float d = _shoveHits[i].distance;
@@ -1160,7 +984,7 @@ namespace BodyCamera
                 return true;
 
             Transform other = target.GetComponent<Transform>();
-            int n = Physics.RaycastNonAlloc(from, d / len, _shoveLos, len - 0.03f, CornerMask(), QueryTriggerInteraction.Ignore);
+            int n = Physics.RaycastNonAlloc(from, d / len, _shoveLos, len - 0.03f, Interop.SceneMask, QueryTriggerInteraction.Ignore);
 
             for (int i = 0; i < n; i++)
             {
@@ -1184,15 +1008,15 @@ namespace BodyCamera
             _shoveTarget = null;
             _shovePart = null;
 
-            if (gw == null || player == null || target == null || part == null || _shoveCollider == null)
+            if (Interop.Fika != null || gw == null || player == null || target == null || part == null || _shoveCollider == null)
                 return;
 
             if (gw.GetAlivePlayerByProfileID(target.ProfileId) == null)
                 return;
 
-            var fc = player.HandsController as Player.FirearmController;
+            var fc = player.HandsController?.TryCast<Player.FirearmController>();
 
-            EFT.Ballistics.DamageInfo info = default(EFT.Ballistics.DamageInfo);
+            EFT.Ballistics.DamageInfo info = new EFT.Ballistics.DamageInfo();
             info.DamageType = EDamageType.Melee;
             info.Damage = ShoveDamage;
             info.PenetrationPower = 0f;
@@ -1201,7 +1025,7 @@ namespace BodyCamera
             info.HitCollider = _shoveCollider;
             info.HitPoint = _shovePoint;
             info.HitNormal = _shoveNormal;
-            info.Player = gw.GetEverExistedBridgeByProfileID(player.ProfileId);
+            info.Player = gw.GetEverExistedBridgeByRaidID(player.RaidId);
             info.HittedBallisticCollider = part;
             info.Weapon = fc != null ? fc.Item : null;
             info.IsForwardHit = true;

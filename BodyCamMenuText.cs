@@ -12,7 +12,6 @@ namespace BodyCamera
             { Plugin.SecMotion,   new[] { "Движение камеры",   "Camera Motion" } },
             { Plugin.SecWeapon,   new[] { "Оружие",            "Weapon" } },
             { Plugin.SecOverlay,  new[] { "Оверлей",           "Overlay" } },
-            { Plugin.SecLens,     new[] { "Линза",             "Lens" } },
             { Plugin.SecSounds,   new[] { "Звуки",             "Sounds" } },
             { Plugin.SecBody,     new[] { "Тело",              "Body" } },
             { Plugin.SecDebug,    new[] { "Отладка",           "Debug" } },
@@ -22,6 +21,7 @@ namespace BodyCamera
         {
             { Plugin.SecGeneral, new[] {
                 new[] { "КАМЕРА", "CAMERA", "Enabled", "Toggle Key", "Menu Key", "Menu Color" },
+                new[] { "ХОДЬБА", "WALKING", "Remember Walk Speed" },
                 new[] { "КАМЕРА НА ОРУЖИИ", "WEAPON CAMERA", "Weapon Camera Key" },
                 new[] { "АНИМАЦИЯ ВКЛЮЧЕНИЯ", "TOGGLE ANIMATION", "Toggle Animation", "Toggle Animation Strength", "Toggle Tilt Up", "Toggle Hand", "Random Readjust" } } },
             { Plugin.SecPosition, new[] {
@@ -29,13 +29,14 @@ namespace BodyCamera
                 new[] { "ГРУДЬ, ПИСТОЛЕТ", "CHEST, PISTOL", "Pistol Offset X", "Pistol Offset Y", "Pistol Offset Z" },
                 new[] { "ОТ БЕДРА", "HIP AIM", "Hip Aim Offset Up", "Hip Aim Offset Side", "Hip Aim Offset Roll" } } },
             { Plugin.SecRotation, new[] {
-                new[] { "КАМЕРА", "CAMERA", "Keep Camera Rotation", "Rotation Inertia", "Dead Zone Mode", "Camera Dead Zone", "Weapon Dead Zone", "Camera Look Down Limit", "Lean Roll Strength" } } },
+                new[] { "КАМЕРА", "CAMERA", "Keep Camera Rotation", "Rotation Inertia", "Dead Zone Mode", "Camera Dead Zone", "Weapon Dead Zone", "Camera Look Down Limit", "Lean Roll Strength" },
+                new[] { "НАКЛОНЫ", "LEAN", "Stable Lean Roll" } } },
             { Plugin.SecMotion, new[] {
                 new[] { "ОБЩЕЕ", "OVERALL", "Camera Shake Multiplier", "Motion Smoothing", "Vibration", "Vibration Smoothing" },
                 new[] { "ШАГИ", "STEPS", "Step Nod", "ADS Step Nod", "Step Roll Strength", "Random Sway", "Idle Shake", "Idle Shake In Motion" },
                 new[] { "ПОВОРОТЫ И НАКЛОН", "TURNS & TILT", "Turn Roll", "Body Tilt Strength" },
                 new[] { "ВЫСТРЕЛ", "SHOOTING", "Shot Reaction 1", "Shot Reaction 2" },
-                new[] { "ИМПАКТ", "IMPACTS", "Hit Impact", "Explosion Impact", "Fall Impact" } } },
+                new[] { "ИМПАКТ", "IMPACTS", "Disable Game Hit Shake", "Hit Impact", "Explosion Impact", "Fall Impact" } } },
             { Plugin.SecWeapon, new[] {
                 new[] { "ОТ БЕДРА", "HIP", "Idle Motion", "Walk Motion", "Walk Slow", "Walk Normal", "Walk Fast", "Walk Sprint" },
                 new[] { "В ПРИЦЕЛЕ", "AIMING", "ADS Idle Motion", "ADS Walk Motion", "ADS Walk Slow", "ADS Walk Normal", "ADS Walk Fast" },
@@ -46,14 +47,11 @@ namespace BodyCamera
                 new[] { "БЛИЖНИЙ БОЙ", "CLOSE COMBAT", "Muzzle Shove" },
                 new[] { "ПЕРЕЗАРЯДКА И ПРОВЕРКА", "RELOAD & CHECKS", "Handling Camera", "Mag Check Look" } } },
             { Plugin.SecOverlay, new[] {
-                new[] { "НАДПИСИ", "TEXT", "Overlay Style", "Overlay Enabled", "Show Cam Connected", "Overlay Name", "Device Text", "Use Raid Time", "Show Mag Check Count" },
+                new[] { "НАДПИСИ", "TEXT", "Overlay Style", "Overlay Enabled", "Show Cam Connected", "Overlay Name", "Device Text", "Use Raid Time" },
+                new[] { "СЧЁТЧИК ПАТРОНОВ", "MAGAZINE COUNTER", "Show Mag Check Count", "Mag Count Offset X", "Mag Count Offset Y", "Mag Count Offset Z" },
                 new[] { "ВИД", "LOOK", "Overlay Scale", "Overlay Curve" },
                 new[] { "БАТАРЕЯ", "BATTERY", "Battery Drain" },
                 new[] { "ЗВУКИ", "SOUNDS", "Overlay Sound", "Toggle Sound", "Toggle Sound Volume" } } },
-            { Plugin.SecLens, new[] {
-                new[] { "ЛИНЗА", "LENS", "Lens Effects", "Fisheye Horizontal", "Fisheye Vertical", "Radial Blur" },
-                new[] { "ВИНЬЕТКА", "VIGNETTE", "Vignette Strength", "Vignette Proportion", "Vignette Tint", "Vignette Edge Width", "Vignette Movement", "Vignette Step Movement" },
-                new[] { "ГРЯЗЬ", "DIRT", "Lens Dirt", "Lens Dirt Scale" } } },
             { Plugin.SecSounds, new[] {
                 new[] { "МИКРОФОН", "MICROPHONE", "Camera Mic" },
                 new[] { "ДЫХАНИЕ", "BREATHING", "Breathing Volume" },
@@ -68,10 +66,9 @@ namespace BodyCamera
                 new[] { "ЧТО ВИДНО: 3-Е ЛИЦО", "WHAT IS SEEN: THIRD PERSON", "Show Torso", "Show Armor", "Show Head", "Show Helmet", "Show Backpack", "Show Weapons" },
                 new[] { "ЧТО ВИДНО: 1-Е ЛИЦО", "WHAT IS SEEN: FIRST PERSON", "First Person Torso", "First Person Armor", "First Person Backpack", "First Person Weapons" } } },
             { Plugin.SecDebug, new[] {
-                new[] { "", "", "Debug Logging", "Lens Flip Picture", "Lens Flip Overlay" } } },
+                new[] { "", "", "Debug Logging" } } },
         };
 
-        internal static readonly string[] Close = { "ЗАКРЫТЬ", "CLOSE" };
         internal static readonly string[] PressKey = { "Нажми клавишу", "Press a key" };
         internal static readonly string[] Empty = { "пусто", "empty" };
         internal static readonly string[] Default = { "по умолчанию", "default" };
@@ -113,6 +110,8 @@ namespace BodyCamera
             { "Weapon Inertia Pistol Hip", new[] { "Отставание пистолета от бедра.", "Pistol lag from the hip." } },
             { "Weapon Inertia Pistol ADS", new[] { "Отставание пистолета в прицеле.", "Pistol lag while aiming." } },
             { "Camera Look Down Limit", new[] { "Предел взгляда вниз (°).", "Look down limit (°)." } },
+            { "Remember Walk Speed", new[] { "После спринта вернуть выбранную скорость ходьбы.", "Restore your selected walk speed after sprinting." } },
+            { "Stable Lean Roll", new[] { "Удерживать крен на ходу. Возврат следует за движением персонажа.", "Keep the lean while walking and follow the player as they straighten up." } },
             { "Lean Roll Strength", new[] { "Крен картинки при наклоне Q / E.", "Picture roll when leaning Q / E." } },
             { "Camera Shake Multiplier", new[] { "Общая сила тряски.", "Overall shake strength." } },
             { "Motion Smoothing", new[] { "Мягкость тряски при ходьбе.", "Softer walking shake." } },
@@ -122,12 +121,13 @@ namespace BodyCamera
             { "ADS Step Nod", new[] { "Кивок на шаг в прицеле.", "Step nod while aiming." } },
             { "Idle Shake", new[] { "Тряска стоя на месте.", "Shake while standing." } },
             { "Idle Shake In Motion", new[] { "Тряска стоя и в движении.", "Idle shake also when moving." } },
+            { "Disable Game Hit Shake", new[] { "Убрать рывок камеры EFT при попадании. Hit Impact остаётся.", "Remove the EFT camera kick on hits. Keep Hit Impact." } },
             { "Hit Impact", new[] { "Рывок при попадании в тебя.", "Jolt when you are hit." } },
             { "Explosion Impact", new[] { "Тряска от взрыва (до 50 м).", "Explosion shake (up to 50 m)." } },
             { "Fall Impact", new[] { "Тряска при приземлении.", "Shake on landing." } },
             { "Random Sway", new[] { "Случайное блуждание в движении.", "Random sway when moving." } },
             { "Step Roll Strength", new[] { "Качание вбок на каждый шаг.", "Side rock on every step." } },
-            { "Dead Zone Mode", new[] { "Выкл, камера или оружие. В спринте отключается.", "Off, camera or weapon. Disabled while sprinting." } },
+            { "Dead Zone Mode", new[] { "Отключается в третьем лице и при спринте.", "Disabled in third person and while sprinting." } },
             { "Weapon Dead Zone", new[] { "Камера ходит, оружие стоит (°).", "Camera moves, gun stays (°)." } },
             { "Turn Roll", new[] { "Крен наружу при повороте.", "Roll outward in turns." } },
             { "Body Tilt Strength", new[] { "Наклон камеры вместе с телом.", "Camera tilts with the body." } },
@@ -154,13 +154,12 @@ namespace BodyCamera
             { "Overlay Enabled", new[] { "Надписи оверлея.", "Overlay text." } },
             { "Show Cam Connected", new[] { "Надпись CAM CONNECTED.", "CAM CONNECTED text." } },
             { "Show Mag Check Count", new[] { "Число патронов при проверке.", "Round count when checking." } },
+            { "Mag Count Offset X", new[] { "Смещение вправо по оси магазина (мм).", "Right along the magazine X axis (mm)." } },
+            { "Mag Count Offset Y", new[] { "Смещение вверх по оси магазина (мм).", "Up along the magazine Y axis (mm)." } },
+            { "Mag Count Offset Z", new[] { "Смещение вперёд по оси магазина (мм).", "Forward along the magazine Z axis (mm)." } },
             { "Device Text", new[] { "Строка устройства (v2).", "Device line (v2)." } },
             { "Battery Drain", new[] { "Минут на деление батареи.", "Minutes per battery bar." } },
-            { "Overlay Curve", new[] { "Изгиб надписей с линзой.", "Text bends with the lens." } },
-            { "Lens Effects", new[] { "Эффекты линзы.", "Lens effects." } },
-            { "Vignette Proportion", new[] { "0 — круг, 1 — овал.", "0 — circle, 1 — oval." } },
-            { "Vignette Edge Width", new[] { "Мягкость края.", "Edge softness." } },
-            { "Vignette Step Movement", new[] { "Сдвиг на шаг.", "Shift on steps." } },
+            { "Overlay Curve", new[] { "Изгиб надписей и значков по краям экрана. 0 — без изгиба.", "Curves text and icons near the screen edges. 0 keeps them straight." } },
             { "Wind", new[] { "Ветер в микрофоне.", "Wind on the mic." } },
             { "Turn Sounds", new[] { "Шорох при повороте.", "Rustle on turns." } },
             { "Step Sounds", new[] { "Стук крепления на шаг.", "Mount knock on steps." } },

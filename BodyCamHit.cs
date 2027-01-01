@@ -2,7 +2,7 @@ using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.Ballistics;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace BodyCamera
@@ -34,6 +34,9 @@ namespace BodyCamera
         private const float ExRoll = 5f, ExRollW = 2f;
 
         private static float _start = -100f;
+        private static float _hitAt = -100f;
+        internal static bool ImpactActive =>
+            Time.time - _hitAt < ShakeTime || Time.time - _exStart < ExTime;
         private static float _scale;
         private static float _side = 1f;
         private static readonly float[] _grad = new float[3 * 64];
@@ -47,7 +50,7 @@ namespace BodyCamera
 
         internal static void Reset()
         {
-            _start = -100f;
+            _start = _hitAt = -100f;
             _scale = 0f;
             _exStart = -100f;
             _exScale = 0f;
@@ -64,12 +67,14 @@ namespace BodyCamera
 
         internal static void OnHit(float damage, Vector3 direction)
         {
+            _hitAt = Time.time;
             float k = Plugin.HitImpact != null ? Mathf.Max(0f, Plugin.HitImpact.Value) : 0f;
 
             if (Plugin.DebugLogging != null && Plugin.DebugLogging.Value && _logged < 10)
             {
                 _logged++;
-                Plugin.Log.LogInfo("[BodyCamera] Hit impact: damage " + damage.ToString("0.0") + ".");
+                var movement = Singleton<GameWorld>.Instance?.MainPlayer?.MovementContext;
+                Plugin.Log.LogInfo($"[BodyCamera] Hit impact: damage {damage:0.0}, lean={(movement?.Tilt ?? 0f):0.00}, animated={(movement?.SmoothedTilt ?? 0f):0.00}.");
             }
 
             if (k < 0.0001f)
@@ -133,7 +138,7 @@ namespace BodyCamera
                 _exPhase[i] = Random.Range(0f, 2f * Mathf.PI);
         }
 
-        private static void OnExplosion(Vector3 position, float radius)
+        private static void OnExplosion(Vector3 position, float radius, int sourceId)
         {
             try
             {
@@ -241,13 +246,14 @@ namespace BodyCamera
         }
 
         [PatchPrefix]
-        private static void Prefix(Player __instance, DamageInfo damageInfo)
+        private static void Prefix(Player __instance, DamageInfo damageInfo, out IncomingCameraImpact __state)
         {
+            __state = null;
             try
             {
                 var main = Singleton<GameWorld>.Instance?.MainPlayer;
 
-                if (main == null || !ReferenceEquals(main, __instance))
+                if (main == null || !Interop.Same(main, __instance))
                     return;
 
                 switch (damageInfo.DamageType)
@@ -257,6 +263,7 @@ namespace BodyCamera
                     case EDamageType.Melee:
                     case EDamageType.Blunt:
                     case EDamageType.Btr:
+                        __state = IncomingCameraImpact.Begin(main, "ApplyShot");
                         BodyCamHit.OnHit(damageInfo.Damage, damageInfo.Direction);
                         break;
                 }
@@ -265,6 +272,9 @@ namespace BodyCamera
             {
             }
         }
+
+        [PatchFinalizer]
+        private static void Finalizer(IncomingCameraImpact __state) => __state?.Finish();
     }
 
     internal sealed class BodyCamFallPatch : ModulePatch
@@ -283,7 +293,7 @@ namespace BodyCamera
             {
                 var main = Singleton<GameWorld>.Instance?.MainPlayer;
 
-                if (main != null && ReferenceEquals(main, __instance))
+                if (main != null && Interop.Same(main, __instance))
                     BodyCamHit.OnFall(fallHeight);
             }
             catch

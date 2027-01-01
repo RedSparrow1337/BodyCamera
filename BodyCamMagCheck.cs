@@ -4,7 +4,7 @@ using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace BodyCamera
@@ -20,13 +20,9 @@ namespace BodyCamera
         private static float _look;
         private static Vector2 _lookAngles;
 
-        private const int CheckMagazineType = 3;
         private const float FadeIn = 10f;
         private const float FadeOut = 6f;
         private const float HideTarkovAfter = 1.5f;
-
-        private static FieldInfo _typeField;
-        private static bool _typeLookup;
 
         private static int _lastFrame = -1;
         private static bool _checking;
@@ -44,22 +40,17 @@ namespace BodyCamera
         private static Weapon _weapon;
         private static Transform _mag;
         private static Renderer[] _renderers;
-        private static Transform _palm;
+        private static Transform _counterAnchor;
+        private static Camera _view;
+        private static int _viewFrame = -1;
+        private static ConfigEntry<float> _offsetX, _offsetY, _offsetZ;
+        private static float _nextSearch;
 
         private static int _count = -1;
         private static int _max = -1;
         internal static string Text = "";
-        internal static string Ammo = "";
         internal static bool IsEmpty;
         internal static bool IsLow;
-
-        private static int _shown = -1;
-
-        private static string _panelAmmo = "";
-        private static int _panelLogged;
-
-        internal static Rect MagRect;
-        internal static bool HasRect;
 
         internal static float Alpha { get { return _alpha; } }
 
@@ -72,11 +63,20 @@ namespace BodyCamera
                 "Exact rounds left next to the magazine when you check it.",
                 null, 58, null, null);
 
+            _offsetX = BindOffset("X", -20f, 57);
+            _offsetY = BindOffset("Y", 26.5f, 56);
+            _offsetZ = BindOffset("Z", -10f, 55);
+
             CfgLook = ConfigMigration.Bind(
                 Plugin.SecWeapon, "Mag Check Look", 0.50f,
                 "On a magazine check the camera turns to the top of the magazine (0 = off, 1 = centred).",
                 new AcceptableValueRange<float>(0f, 1f), 74, null, null);
         }
+
+        private static ConfigEntry<float> BindOffset(string axis, float mm, int order) =>
+            ConfigMigration.Bind(Plugin.SecOverlay, "Mag Count Offset " + axis, mm,
+                "Counter offset along the magazine's local " + axis + " axis in millimetres.",
+                new AcceptableValueRange<float>(-200f, 200f), order, null, null);
 
         private static bool LookOn
         {
@@ -134,7 +134,8 @@ namespace BodyCamera
                     return false;
 
                 float now = Time.unscaledTime;
-                return _checking || now - _requestedAt < StartGrace || now - _endedAt < HideTarkovAfter;
+                return !BodyCamGunCam.Active && _counterAnchor != null && _counterAnchor.gameObject.activeInHierarchy &&
+                    Text.Length > 0 && (_checking || now - _requestedAt < StartGrace || now - _endedAt < HideTarkovAfter);
             }
         }
 
@@ -142,29 +143,6 @@ namespace BodyCamera
         {
             _requestedAt = Time.unscaledTime;
             _sawOperation = false;
-            _panelAmmo = "";
-        }
-
-        internal static void OnPanelText(string first, string second)
-        {
-            if (_panelLogged < 3)
-            {
-                _panelLogged++;
-                Plugin.Log.LogInfo("[BodyCamera] Mag check: Tarkov panel '" + first + "' / '" + second + "'.");
-            }
-
-            string ammo = StripTags(second);
-
-            if (ammo.Length > 0)
-                _panelAmmo = ammo;
-        }
-
-        private static string StripTags(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-                return "";
-
-            return System.Text.RegularExpressions.Regex.Replace(text, "<[^>]*>", "").Trim();
         }
 
         internal static void OnCheckAmmoResult(bool started)
@@ -182,53 +160,25 @@ namespace BodyCamera
             _weapon = null;
             _mag = null;
             _renderers = null;
-            _palm = null;
+            _counterAnchor = null;
+            _view = null;
+            _viewFrame = -1;
             _count = -1;
             _max = -1;
             Text = "";
-            Ammo = "";
             IsEmpty = false;
             IsLow = false;
-            _shown = -1;
-            _panelAmmo = "";
-            HasRect = false;
             _endedAt = -100f;
         }
 
         private static bool IsCheckingMagazine(Player.FirearmController fc)
         {
-            var op = fc.CurrentOperation as Player.FirearmController.UtilityOperation;
+            var op = fc.CurrentOperation?.TryCast<Player.FirearmController.UtilityOperation>();
 
-            if (op == null)
-                return false;
-
-            if (!_typeLookup)
-            {
-                _typeLookup = true;
-                _typeField = typeof(Player.FirearmController.UtilityOperation).GetField(
-                    "_utilityOperationType",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-                if (_typeField == null)
-                    Plugin.Log.LogWarning("[BodyCamera] Mag check: utility type not found, the count is not shown.");
-            }
-
-            if (_typeField == null)
-                return false;
-
-            object v = _typeField.GetValue(op);
-            return v != null && Convert.ToInt32(v) == CheckMagazineType;
+            return op != null && op._utilityOperationType == Player.FirearmController.UtilityOperation.EUtilityType.CheckMagazine;
         }
 
-        internal static void Tick()
-        {
-            TickState();
-
-            if (_alpha > 0f)
-                UpdateRect();
-            else
-                HasRect = false;
-        }
+        internal static void Tick() => TickState();
 
         private static void TickState()
         {
@@ -247,7 +197,7 @@ namespace BodyCamera
                 if (((CfgEnabled != null && CfgEnabled.Value) || LookOn) && Plugin.Running)
                 {
                     var player = Singleton<GameWorld>.Instance?.MainPlayer;
-                    fc = player != null ? player.HandsController as Player.FirearmController : null;
+                    fc = player != null ? player.HandsController?.TryCast<Player.FirearmController>() : null;
 
                     float since = Time.unscaledTime - _requestedAt;
                     bool op = fc != null && IsCheckingMagazine(fc);
@@ -264,20 +214,24 @@ namespace BodyCamera
 
                         if (!_checking || _weapon != fc.Weapon)
                         {
-                            StartCheck(player, fc);
+                            StartCheck(fc);
 
-                            if (_logged < 3)
+                            if (Plugin.DebugLogging.Value && _logged < 3)
                             {
                                 _logged++;
                                 Plugin.Log.LogInfo(
                                     "[BodyCamera] Mag check: operation " +
-                                    (fc.CurrentOperation != null ? fc.CurrentOperation.GetType().Name : "none") +
+                                    (fc.CurrentOperation != null ? fc.CurrentOperation.GetIl2CppType().Name : "none") +
                                     ", utility check " + op +
                                     ", magazine model " + (_mag != null ? _mag.name : "not found") +
-                                    ", renderers " + (_renderers != null ? _renderers.Length : 0) + ".");
+                                    ", counter=" + (_counterAnchor != null ? _counterAnchor.name : "waiting for magazine visual") + ".");
                             }
                         }
 
+                        // Some weapons attach the visible magazine after CheckAmmo starts.
+                        if (CfgEnabled.Value && (_counterAnchor == null || !_counterAnchor.gameObject.activeInHierarchy)
+                            && Time.unscaledTime >= _nextSearch)
+                            FindCounterAnchor(fc);
                         UpdateCount(fc);
                     }
                 }
@@ -301,13 +255,16 @@ namespace BodyCamera
                 : Mathf.MoveTowards(_alpha, 0f, dt * FadeOut);
         }
 
-        private static void StartCheck(Player player, Player.FirearmController fc)
+        private static void StartCheck(Player.FirearmController fc)
         {
             _weapon = fc.Weapon;
-            _shown = -1;
             _mag = null;
             _renderers = null;
-            _palm = player.PlayerBones != null ? player.PlayerBones.LeftPalm : null;
+            _counterAnchor = null;
+            _nextSearch = 0f;
+            if (CfgEnabled.Value) FindCounterAnchor(fc);
+            // Keep the original bounds only for Mag Check Look.
+            _ptsFrame = -1;
 
             GameObject go = fc.ControllerGameObject;
 
@@ -345,33 +302,25 @@ namespace BodyCamera
             if (mag == null)
             {
                 Text = "";
-                Ammo = "";
                 IsEmpty = false;
                 IsLow = false;
                 _count = _max = -1;
                 return;
             }
 
-            Ammo = "";
-
             int count = mag.Count;
             int max = mag.MaxCount;
 
-            int shown = count;
-
-            if (shown != _shown || count != _count || max != _max || Text.Length == 0)
+            if (count != _count || max != _max || Text.Length == 0)
             {
                 _count = count;
                 _max = max;
-                _shown = shown;
-                Text = shown + " / " + max;
+                Text = count + " / " + max;
             }
 
             IsEmpty = count <= 0;
             IsLow = !IsEmpty && count * 2 < max;
         }
-
-        private const float MagHalfWidth = 0.025f;
 
         private static readonly System.Collections.Generic.List<Vector3> _pts =
             new System.Collections.Generic.List<Vector3>();
@@ -399,7 +348,7 @@ namespace BodyCamera
 
                 Bounds b;
                 Matrix4x4 m;
-                var smr = rend as SkinnedMeshRenderer;
+                var smr = rend?.TryCast<SkinnedMeshRenderer>();
 
                 if (smr != null)
                 {
@@ -473,103 +422,41 @@ namespace BodyCamera
             return true;
         }
 
-        private static void UpdateRect()
+        private static void FindCounterAnchor(Player.FirearmController fc)
         {
-            HasRect = false;
-            Camera cam = Camera.main;
-
-            if (cam == null)
-                return;
-
-            Vector3 topWorld;
-            Vector2 ts;
-
-            if (_mag != null && MagTop(cam.transform.up, out topWorld) && ToScreen(cam, topWorld, out ts))
-            {
-                Vector2 side;
-
-                if (ToScreen(cam, topWorld + cam.transform.right * MagHalfWidth, out side))
-                {
-                    float sideHalf = Mathf.Clamp(Mathf.Abs(side.x - ts.x), 4f, Screen.width * 0.2f);
-                    SetRect(new Rect(ts.x - sideHalf, ts.y, sideHalf * 2f, 1f));
-                    return;
-                }
-            }
-
-            Transform t = _mag != null ? _mag : _palm;
-
-            if (t == null)
-                return;
-
-            Vector3 p = t.position;
-            Vector2 a, b;
-
-            if (!ToScreen(cam, p, out a) || !ToScreen(cam, p + cam.transform.right * MagHalfWidth, out b))
-                return;
-
-            float half = Mathf.Clamp(Mathf.Abs(b.x - a.x), 8f, Screen.height * 0.08f);
-
-            SetRect(new Rect(a.x - half, a.y - half * 0.5f, half * 2f, half * 2f));
+            _nextSearch = Time.unscaledTime + 0.1f;
+            var root = fc.GunBaseTransform;
+            var visual = root != null
+                ? root.GetComponentInChildren(typeof(MagazineInHandsVisualController), false)
+                : null;
+            _counterAnchor = visual != null ? visual.transform : null;
+            if (Plugin.DebugLogging.Value && _counterAnchor != null)
+                Plugin.Log.LogInfo($"[BodyCamera] Magazine counter bound to {_counterAnchor.name}, local mm=({_offsetX.Value}, {_offsetY.Value}, {_offsetZ.Value}).");
         }
 
-        private const float RectSmooth = 0.03f;
-        private static int _rectFrame = -1;
-        private static Rect _rectPrev;
-        private static bool _rectFresh;
-
-        private static void SetRect(Rect r)
+        internal static void SetView(Camera camera)
         {
-            int frame = Time.frameCount;
-
-            if (_rectFrame != frame)
-            {
-                _rectFresh = _rectFrame < frame - 2;
-                _rectPrev = MagRect;
-                _rectFrame = frame;
-            }
-
-            bool jump = Mathf.Abs(r.x - _rectPrev.x) > Screen.height * 0.15f ||
-                        Mathf.Abs(r.y - _rectPrev.y) > Screen.height * 0.15f;
-
-            if (_rectFresh || jump)
-            {
-                MagRect = r;
-            }
-            else
-            {
-                float k = 1f - Mathf.Exp(-Mathf.Max(Time.unscaledDeltaTime, 0.0001f) / RectSmooth);
-                MagRect = new Rect(
-                    Mathf.Lerp(_rectPrev.x, r.x, k),
-                    Mathf.Lerp(_rectPrev.y, r.y, k),
-                    Mathf.Lerp(_rectPrev.width, r.width, k),
-                    Mathf.Lerp(_rectPrev.height, r.height, k));
-            }
-
-            HasRect = true;
+            _view = camera;
+            _viewFrame = Time.frameCount;
         }
 
-        private static bool ToScreen(Camera cam, Vector3 world, out Vector2 screen)
+        // Recompute from the live magazine after the view and hand animations.
+        // Project the anchor only. The existing overlay stays upright at a fixed size.
+        internal static bool TryGetCounterPosition(out Vector2 point)
         {
-            Vector3 v = cam.WorldToViewportPoint(world);
-            screen = new Vector2(v.x * Screen.width, (1f - v.y) * Screen.height);
-            return v.z > 0.01f;
-        }
+            point = default;
+            var mag = _counterAnchor;
+            if (_viewFrame != Time.frameCount || _view == null || mag == null ||
+                !mag.gameObject.activeInHierarchy) return false;
 
-        private static bool AddPoint(Camera cam, Vector3 world, ref float xMin, ref float yMin, ref float xMax, ref float yMax)
-        {
-            Vector3 v = cam.WorldToViewportPoint(world);
-
-            if (v.z <= 0.01f)
-                return false;
-
-            float x = v.x * Screen.width;
-            float y = (1f - v.y) * Screen.height;
-
-            if (x < xMin) xMin = x;
-            if (y < yMin) yMin = y;
-            if (x > xMax) xMax = x;
-            if (y > yMax) yMax = y;
-
+            Vector3 world = mag.position
+                + mag.right * (_offsetX.Value * 0.001f)
+                + mag.up * (_offsetY.Value * 0.001f)
+                + mag.forward * (_offsetZ.Value * 0.001f);
+            Vector3 v = _view.WorldToViewportPoint(world);
+            if (!(v.z > 0.01f) || !float.IsFinite(v.x) || !float.IsFinite(v.y) ||
+                v.x < 0f || v.x > 1f || v.y < 0f || v.y > 1f) return false;
+            point = new Vector2(v.x * Screen.width, (1f - v.y) * Screen.height);
             return true;
         }
     }
@@ -593,7 +480,7 @@ namespace BodyCamera
             {
                 var player = Singleton<GameWorld>.Instance?.MainPlayer;
 
-                if (player != null && ReferenceEquals(player.HandsController, __instance))
+                if (player != null && Interop.Same(player.HandsController, __instance))
                     BodyCamMagCheck.OnCheckAmmoRequested();
             }
             catch
@@ -608,7 +495,7 @@ namespace BodyCamera
             {
                 var player = Singleton<GameWorld>.Instance?.MainPlayer;
 
-                if (player != null && ReferenceEquals(player.HandsController, __instance))
+                if (player != null && Interop.Same(player.HandsController, __instance))
                     BodyCamMagCheck.OnCheckAmmoResult(__result);
             }
             catch
@@ -630,11 +517,10 @@ namespace BodyCamera
         }
 
         [PatchPrefix]
-        private static bool Prefix(string __0, string __1)
+        private static bool Prefix()
         {
             try
             {
-                BodyCamMagCheck.OnPanelText(__0, __1);
                 BodyCamMagCheck.Tick();
                 return !BodyCamMagCheck.HideTarkovPanel;
             }

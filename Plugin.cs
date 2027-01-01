@@ -1,3 +1,7 @@
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using BepInEx.Unity.IL2CPP.Utils.Collections;
+using Il2CppInterop.Runtime.Injection;
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -7,7 +11,7 @@ using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
 using EFT.CameraControl;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace BodyCamera
@@ -19,9 +23,29 @@ namespace BodyCamera
         Weapon
     }
 
-    [BepInPlugin("BodyCamera", "BodyCamera", "1.1.0")]
-    public sealed class Plugin : BaseUnityPlugin
+    [BepInPlugin("BodyCamera", "BodyCamera", Loader.ReleaseVersion)]
+    public sealed class Loader : BepInEx.Unity.IL2CPP.BasePlugin
     {
+        internal const string ReleaseVersion = "2.0.0";
+
+        public override void Load()
+        {
+            if (Application.isBatchMode || Interop.Headless || Environment.GetCommandLineArgs().Any(arg =>
+                    arg.Equals("-dedicated", StringComparison.OrdinalIgnoreCase))) return;
+            ClassInjector.RegisterTypeInIl2Cpp<BodyCamSounds>();
+            ClassInjector.RegisterTypeInIl2Cpp<BodyCamBreath>();
+            ClassInjector.RegisterTypeInIl2Cpp<BodyCamMic>();
+            ClassInjector.RegisterTypeInIl2Cpp<BodyCamMicDriver>();
+            Plugin.Config = Config;
+            Plugin.Log = Log;
+            AddComponent<Plugin>();
+        }
+    }
+
+    public sealed class Plugin : MonoBehaviour
+    {
+        public Plugin(System.IntPtr ptr) : base(ptr) { }
+        internal static ConfigFile Config;
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
         internal static ConfigEntry<KeyCode> ToggleKey;
@@ -70,6 +94,7 @@ namespace BodyCamera
         internal static ConfigEntry<float> IdleShake;
         internal static ConfigEntry<bool> IdleShakeInMotion;
         internal static ConfigEntry<float> HitImpact;
+        internal static ConfigEntry<bool> DisableGameHitShake;
         internal static ConfigEntry<float> ExplosionImpact;
         internal static ConfigEntry<float> FallImpact;
 
@@ -113,15 +138,12 @@ namespace BodyCamera
         internal const string SecMotion = "4. Camera Motion";
         internal const string SecWeapon = "5. Weapon";
         internal const string SecOverlay = "6. Overlay";
-        internal const string SecLens = "7. Lens";
         internal const string SecSounds = "8. Sounds";
         internal const string SecBody = "9. Body";
         internal const string SecDebug = "99. Debug";
 
         private void Awake()
         {
-            Log = Logger;
-
             useGUILayout = false;
 
             ConfigMigration.Begin(Config);
@@ -144,6 +166,7 @@ namespace BodyCamera
             BodyCamGunCam.BindConfig();
 
             BodyCamMenu.BindConfig(Config);
+            BodyCamMovement.Bind();
 
             BodyCamAdjust.BindConfig();
 
@@ -153,27 +176,27 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(-0.50f, 0.50f), 100, "BodyCam", "Offset X");
 
             OffsetY = ConfigMigration.Bind(
-                SecPosition, "Offset Y", 0.10f,
+                SecPosition, "Offset Y", 0.14f,
                 "Camera position up / down from the chest (m).",
                 new AcceptableValueRange<float>(-0.50f, 0.50f), 90, "BodyCam", "Offset Y");
 
             OffsetZ = ConfigMigration.Bind(
-                SecPosition, "Offset Z", 0.08f,
+                SecPosition, "Offset Z", 0.049999997f,
                 "Camera position forward / back from the chest (m).",
                 new AcceptableValueRange<float>(-0.50f, 0.50f), 80, "BodyCam", "Offset Z");
 
             PistolOffsetX = ConfigMigration.Bind(
-                SecPosition, "Pistol Offset X", 0.02f,
+                SecPosition, "Pistol Offset X", 0.13f,
                 "Camera left / right with a pistol or revolver (m).",
                 new AcceptableValueRange<float>(-0.50f, 0.50f), 78, SecPosition, "Offset X");
 
             PistolOffsetY = ConfigMigration.Bind(
-                SecPosition, "Pistol Offset Y", 0.07f,
+                SecPosition, "Pistol Offset Y", 0.12f,
                 "Camera up / down with a pistol or revolver (m).",
                 new AcceptableValueRange<float>(-0.50f, 0.50f), 77, SecPosition, "Offset Y");
 
             PistolOffsetZ = ConfigMigration.Bind(
-                SecPosition, "Pistol Offset Z", 0.06f,
+                SecPosition, "Pistol Offset Z", 0.03f,
                 "Camera forward / back with a pistol or revolver (m).",
                 new AcceptableValueRange<float>(-0.50f, 0.50f), 76, SecPosition, "Offset Z");
 
@@ -193,17 +216,17 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(-20.00f, 20.00f), 68, null, null);
 
             ThirdPersonX = ConfigMigration.Bind(
-                SecPosition, "Third Person X", 0.66f,
+                SecPosition, "Third Person X", 0.45f,
                 "Third person: camera left / right (m).",
                 new AcceptableValueRange<float>(-1.50f, 1.50f), 60, null, null);
 
             ThirdPersonY = ConfigMigration.Bind(
-                SecPosition, "Third Person Y", 0.01f,
+                SecPosition, "Third Person Y", 0.13f,
                 "Third person: camera up / down (m).",
                 new AcceptableValueRange<float>(-1.00f, 2.00f), 59, null, null);
 
             ThirdPersonZ = ConfigMigration.Bind(
-                SecPosition, "Third Person Z", -1.37f,
+                SecPosition, "Third Person Z", -1.0799999f,
                 "Third person: camera forward / back (m, behind = minus).",
                 new AcceptableValueRange<float>(-4.00f, 0.50f), 58, null, null);
 
@@ -218,7 +241,7 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 25.00f), 55, null, null);
 
             ThirdPersonShake = ConfigMigration.Bind(
-                SecBody, "Third Person Shake", 0.30f,
+                SecBody, "Third Person Shake", 0.7f,
                 "Third person: camera shake strength.",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 50, null, null);
 
@@ -238,13 +261,13 @@ namespace BodyCamera
                 null, 100, "BodyCam", "Keep Camera Rotation");
 
             RotationInertia = ConfigMigration.Bind(
-                SecRotation, "Rotation Inertia", 15.00f,
+                SecRotation, "Rotation Inertia", 30f,
                 "How quickly the camera follows body and mouse rotation.",
                 new AcceptableValueRange<float>(3.0f, 50.0f), 90, "BodyCam", "Rotation Inertia");
 
             DeadZoneModeCfg = ConfigMigration.Bind(
-                SecRotation, "Dead Zone Mode", DeadZoneMode.Camera,
-                "Off, Camera (the aim moves, the camera stays) or Weapon (the camera moves, the gun stays).",
+                SecRotation, "Dead Zone Mode", DeadZoneMode.Off,
+                "Off, Camera or Weapon. Disabled in third person and while sprinting.",
                 null, 90, null, null);
 
             CameraDeadZone = ConfigMigration.Bind(
@@ -288,7 +311,7 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 3.00f), 80, "BodyCam", "Lean Roll Strength");
 
             VibrationStrength = ConfigMigration.Bind(
-                SecMotion, "Vibration", 0f,
+                SecMotion, "Vibration", 0.7f,
                 "Strength of the fine camera vibration while moving.",
                 new AcceptableValueRange<float>(0f, 2f), 98, SecMotion, "BODYCAM Walk Vibration");
 
@@ -298,12 +321,12 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0f, 2f), 97, SecMotion, "BODYCAM Walk Smoothing");
 
             CameraShakeMultiplier = ConfigMigration.Bind(
-                SecMotion, "Camera Shake Multiplier", 1.00f,
+                SecMotion, "Camera Shake Multiplier", 1.5f,
                 "Overall strength of the walk / run camera motion.",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 100, "BodyCam", "Camera Shake Multiplier");
 
             MotionSmoothing = ConfigMigration.Bind(
-                SecMotion, "Motion Smoothing", 0.30f,
+                SecMotion, "Motion Smoothing", 0.98999995f,
                 "Softens the walk / run motion (nod, sway, rocking, tilt): 0 = as is, higher = softer.",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 99, null, null);
 
@@ -318,22 +341,22 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 2.00f), 94, null, null);
 
             RandomSway = ConfigMigration.Bind(
-                SecMotion, "Random Sway", 0.70f,
+                SecMotion, "Random Sway", 1.01f,
                 "Small uneven wandering of the view while you move.",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 90, null, null);
 
             IdleShake = ConfigMigration.Bind(
-                SecMotion, "Idle Shake", 1.00f,
+                SecMotion, "Idle Shake", 0.5f,
                 "Small camera shake while you stand still (0 = off).",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 89, null, null);
 
             IdleShakeInMotion = ConfigMigration.Bind(
-                SecMotion, "Idle Shake In Motion", true,
+                SecMotion, "Idle Shake In Motion", false,
                 "Idle Shake keeps going while you move.",
                 null, 89, null, null);
 
             StepRollStrength = ConfigMigration.Bind(
-                SecMotion, "Step Roll Strength", 0.10f,
+                SecMotion, "Step Roll Strength", 0.44f,
                 "The camera rocks left / right on every step.",
                 new AcceptableValueRange<float>(0.00f, 2.50f), 88, null, null);
 
@@ -343,7 +366,7 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 2.00f), 85, null, null);
 
             BodyTiltStrength = ConfigMigration.Bind(
-                SecMotion, "Body Tilt Strength", 0.50f,
+                SecMotion, "Body Tilt Strength", 1f,
                 "Camera leans with your movement: forward, sideways, into turns.",
                 new AcceptableValueRange<float>(0.00f, 4.00f), 80, "BodyCam", "Body Tilt Strength");
 
@@ -353,12 +376,17 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 12.00f), 60, SecMotion, "Shot Reaction Strength");
 
             ShotReaction2 = ConfigMigration.Bind(
-                SecMotion, "Shot Reaction 2", 1.49f,
+                SecMotion, "Shot Reaction 2", 0.71f,
                 "Camera reaction to every shot.",
                 new AcceptableValueRange<float>(0.00f, 12.00f), 60, null, null);
 
+            DisableGameHitShake = ConfigMigration.Bind(
+                SecMotion, "Disable Game Hit Shake", true,
+                "Suppress the local EFT camera kick on incoming hits. BodyCamera Hit Impact stays active.",
+                null, 60, null, null);
+
             HitImpact = ConfigMigration.Bind(
-                SecMotion, "Hit Impact", 1.00f,
+                SecMotion, "Hit Impact", 0.12f,
                 "Camera jolt when you are hit (0 = off).",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 59, null, null);
 
@@ -388,7 +416,7 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 2.00f), 81, null, null);
 
             AdsWalkMotionStrength = ConfigMigration.Bind(
-                SecWeapon, "ADS Walk Motion", 0.30f,
+                SecWeapon, "ADS Walk Motion", 0.11f,
                 "Weapon motion while walking and aiming.",
                 new AcceptableValueRange<float>(0.00f, 2.00f), 79, null, null);
 
@@ -412,7 +440,7 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 1.00f), 76, null, null);
 
             CornerTilt = ConfigMigration.Bind(
-                SecWeapon, "Corner Tilt", 25.00f,
+                SecWeapon, "Corner Tilt", 13.2f,
                 "Weapon cant at corners and door frames, hip only; the camera stays level (degrees, 0 = off).",
                 new AcceptableValueRange<float>(0.00f, 30.00f), 77, null, null);
 
@@ -435,8 +463,6 @@ namespace BodyCamera
             BodyCamMagCheck.BindConfig();
             BodyCamHandling.BindConfig();
 
-            BodyCamLens.BindConfig();
-
             BodyCamSounds.BindConfig();
             BodyCamMic.BindConfig();
             BodyCamBreath.BindConfig();
@@ -448,16 +474,22 @@ namespace BodyCamera
                 "Writes extra status lines to the log.",
                 null, 100, "9. Debug", "Debug Logging");
 
-            BodyCamLens.BindDebugConfig();
-
             ConfigMigration.End();
 
             _cameraPatches.Add(new BodyCamLateUpdatePatch());
+            _cameraPatches.Add(new BodyCamSpeedResetPatch());
+            _cameraPatches.Add(new BodyCamCinemachinePatch());
+            _cameraPatches.Add(new BodyCamRenderStackPatch());
+            _cameraPatches.Add(new BodyCamRenderCullPatch());
+            _cameraPatches.Add(new BodyCamCameraDataPatch());
             _cameraPatches.Add(new BodyCamShotPatch());
             _cameraPatches.Add(new BodyCamStepPatch());
             _cameraPatches.Add(new BodyCamAmmoPanelPatch());
             _cameraPatches.Add(new BodyCamCheckAmmoPatch());
             _cameraPatches.Add(new BodyCamHitShotPatch());
+            _cameraPatches.Add(new IncomingReactionPatch());
+            _cameraPatches.Add(new DirectedHitForcePatch());
+            _cameraPatches.Add(new HitForcePatch());
             _cameraPatches.Add(new BodyCamFallPatch());
             _cameraPatches.Add(new BodyCamBreathSpeakerPatch());
             _cameraPatches.Add(new BodyCamFlyByPatch());
@@ -533,12 +565,10 @@ namespace BodyCamera
                 Log.LogWarning("[BodyCamera] Explosion event unavailable: " + ex.Message);
             }
 
-            StartCoroutine(BodyCamLens.Loop());
-
-            StartCoroutine(BodyCamGunCam.Loop());
+            StartCoroutine(BodyCamGunCam.Loop().WrapToIl2Cpp());
 
             Log.LogInfo(
-                "[BodyCamera] Loaded 1.1.0. Toggle key: " + ToggleKey.Value + ".");
+                "[BodyCamera] Loaded " + Loader.ReleaseVersion + ". Toggle key: " + ToggleKey.Value + ".");
         }
 
         private static readonly List<ModulePatch> _cameraPatches =
@@ -564,21 +594,16 @@ namespace BodyCamera
                  WeaponInertiaPistolAds.Value > 0.0001f ||
                  KeepCameraRotation.Value);
 
-            try
-            {
-                for (int i = 0; i < _cameraPatches.Count; i++)
-                    SetPatchActive(_cameraPatches[i], camera);
-
-                for (int i = 0; i < _weaponPatches.Count; i++)
-                    SetPatchActive(_weaponPatches[i], weapon);
-            }
-            catch (Exception ex)
-            {
-                Log.LogError("[BodyCamera] Patch switch error: " + ex);
-            }
+            foreach (var patch in _cameraPatches)
+                SetPatchActive(patch, camera);
+            foreach (var patch in _weaponPatches)
+                SetPatchActive(patch, weapon);
 
             if (!camera)
+            {
+                BodyCamMovement.Stop();
                 BodyCamLateUpdatePatch.DeactivateAll();
+            }
 
             if (!weapon)
             {
@@ -589,38 +614,25 @@ namespace BodyCamera
 
         private static void SetPatchActive(ModulePatch patch, bool active)
         {
-            if (active && !patch.IsActive)
-                patch.Enable();
-            else if (!active && patch.IsActive)
-                patch.Disable();
+            try
+            {
+                if (active && !patch.IsActive)
+                    patch.Enable();
+                else if (!active && patch.IsActive)
+                    patch.Disable();
+            }
+            catch (Exception ex)
+            {
+                Log.LogError($"[BodyCamera] {patch.GetType().Name} switch failed: {ex}");
+            }
         }
 
         private void OnGUI()
         {
             try
             {
-                if (Event.current != null &&
-                    Event.current.type == EventType.Repaint &&
-                    BodyCamLens.IsActive())
-                {
-                    RenderTexture prev = RenderTexture.active;
-
-                    try
-                    {
-                        BodyCamLens.BeginOverlay();
-                        BodyCamOverlay.Draw();
-                        BodyCamAimDot.Draw();
-                    }
-                    finally
-                    {
-                        RenderTexture.active = prev;
-                    }
-                }
-                else
-                {
-                    BodyCamOverlay.Draw();
-                    BodyCamAimDot.Draw();
-                }
+                BodyCamOverlay.Draw();
+                BodyCamAimDot.Draw();
             }
             catch (Exception ex)
             {
@@ -654,6 +666,7 @@ namespace BodyCamera
             }
 
             BodyCamMenu.Tick();
+            BodyCamMovement.Tick();
 
             if (!inRaid)
             {
@@ -686,6 +699,7 @@ namespace BodyCamera
                 Input.GetKeyDown(ThirdPersonKey.Value))
             {
                 ThirdPerson = !ThirdPerson;
+                if (ThirdPerson && !BodyCamGunCam.Active) WeaponDeadOffset = Vector2.zero;
                 Log.LogInfo("[BodyCamera] Third person " + (ThirdPerson ? "ON" : "OFF"));
             }
 
@@ -734,8 +748,8 @@ namespace BodyCamera
                     var player = world != null ? world.MainPlayer : null;
 
                     _inRaid = player != null &&
-                              world.GetType().Name.IndexOf("Hideout", StringComparison.Ordinal) < 0 &&
-                              player.GetType().Name.IndexOf("Hideout", StringComparison.Ordinal) < 0;
+                              world.GetIl2CppType().Name.IndexOf("Hideout", StringComparison.Ordinal) < 0 &&
+                              player.GetIl2CppType().Name.IndexOf("Hideout", StringComparison.Ordinal) < 0;
                 }
                 catch
                 {
@@ -783,7 +797,7 @@ namespace BodyCamera
                         var pwa = player.ProceduralWeaponAnimation;
 
                         bool hasWeapon =
-                            player.HandsController is EFT.Player.FirearmController &&
+                            player.HandsController?.TryCast<Player.FirearmController>() != null &&
                             pwa != null &&
                             pwa.HandsContainer != null &&
                             pwa.HandsContainer.WeaponRootAnim != null;
@@ -889,7 +903,9 @@ namespace BodyCamera
         internal float LookYawRelativeToBody;
         internal float LookPitch;
         internal float LookRoll;
+        internal LeanRoll Lean = new LeanRoll();
         internal float RollHoldTimer;
+        internal bool WasLeanImpact, WasLeanRelease;
 
         internal Vector3 ShotOffset;
         internal Vector3 ShotVelocity;
@@ -910,14 +926,11 @@ namespace BodyCamera
         internal float CameraStepStart = float.NegativeInfinity;
         internal float CameraStepInterval = BodyCamLateUpdatePatch.StepTemplateDuration;
         internal int StepCount;
-        internal float StepTime = 10f;
-        internal float StepInterval = 0.667f;
+        internal CameraSteps Steps = new CameraSteps();
         internal float StepSign = 1f;
         internal float StepAmp;
         internal float StepRollAmp = 1f;
-        internal float StepDistance;
-        internal float LastRealStepTime = -100f;
-        internal bool StepFallback;
+        internal float SprintNodPeak;
         internal float StepPitchUp;
         internal float StepYawRight;
         internal float StepRollRight;
@@ -926,12 +939,13 @@ namespace BodyCamera
         internal float StepYawVel;
         internal float StepRollVel;
 
-        internal bool HasLookOffset;
-
         internal bool WasAiming;
         internal bool HasAimingState;
         internal float AdsBlend;
         internal float ThirdBlend;
+        internal Quaternion RenderRotation;
+        internal int RenderFrame = -1;
+        internal bool LoggedCorrection;
         internal bool ThirdAdsCut;
         internal float DeadYaw;
         internal float DeadPitch;
@@ -948,15 +962,6 @@ namespace BodyCamera
         internal Quaternion LastTarkovRotation;
         internal bool HasLastTarkovState;
 
-        internal Vector3 StableAdsPosition;
-        internal Quaternion StableAdsRotation;
-        internal bool HasStableAdsState;
-
-        internal Vector3 AdsCandidatePosition;
-        internal Quaternion AdsCandidateRotation;
-        internal float AdsCandidateTimer;
-        internal bool HasAdsCandidate;
-
         internal Vector3 AdsExitPosition;
         internal Vector3 AdsExitNormalPosition;
         internal bool HasAdsExitPosition;
@@ -966,10 +971,6 @@ namespace BodyCamera
         internal float SmoothedMoveSpeed;
         internal float SmoothedVerticalSpeed;
         internal Vector3 SmoothedVelocity;
-        internal float StridePhase;
-        internal int StepIndex;
-        internal float StepVariation = 1f;
-        internal float StepVariationTarget = 1f;
         internal float LastBodyYaw;
         internal float SmoothedYawRate;
         internal float TiltPitch;
@@ -1074,17 +1075,6 @@ namespace BodyCamera
         {
             float x = Mathf.Clamp01(u) * (curve.Length - 1);
             int i = Mathf.Min((int)x, curve.Length - 2);
-            return Mathf.Lerp(curve[i], curve[i + 1], x - i);
-        }
-
-        internal static float SampleTime(float[] curve, float t)
-        {
-            float x = t * 60f;
-
-            if (x < 0f || x >= curve.Length - 1)
-                return 0f;
-
-            int i = (int)x;
             return Mathf.Lerp(curve[i], curve[i + 1], x - i);
         }
 
@@ -1265,10 +1255,23 @@ namespace BodyCamera
         }
 
         private static bool _loggedFootstep;
+        private static bool _animationUnavailable;
+
+        private static float ReadSprintFoot(Player player)
+        {
+            if (_animationUnavailable) return 0f;
+            try { return player.AnimatorFootstepSign; }
+            catch (Exception ex)
+            {
+                _animationUnavailable = true;
+                Plugin.Log.LogWarning("[BodyCamera] Sprint foot animation unavailable, using PlayStepSound: " + ex.Message);
+                return 0f;
+            }
+        }
 
         internal static void OnFootstep()
         {
-            if (!_loggedFootstep)
+            if (Plugin.DebugLogging.Value && !_loggedFootstep)
             {
                 _loggedFootstep = true;
                 Plugin.Log.LogInfo(
@@ -1286,35 +1289,6 @@ namespace BodyCamera
                     state.PendingStepTime = stepTime;
                 }
             }
-
-            BodyCamLens.OnFootstep();
-        }
-
-        internal static void StepSpring(
-            ref Vector3 angle,
-            ref Vector3 velocity,
-            float frequency,
-            float damping,
-            float dt)
-        {
-            float omega = 2f * Mathf.PI * frequency;
-            float k = omega * omega;
-            float c = 2f * damping * omega;
-
-            int steps = Mathf.Clamp(Mathf.CeilToInt(dt / 0.004f), 1, 25);
-            float h = dt / steps;
-
-            for (int i = 0; i < steps; i++)
-            {
-                velocity += (-k * angle - c * velocity) * h;
-                angle += velocity * h;
-            }
-
-            if (angle.sqrMagnitude < 1e-8f && velocity.sqrMagnitude < 1e-6f)
-            {
-                angle = Vector3.zero;
-                velocity = Vector3.zero;
-            }
         }
 
         internal static void DeactivateAll()
@@ -1323,6 +1297,8 @@ namespace BodyCamera
             Plugin.WeaponDeadOffset = Vector2.zero;
             Plugin.ThirdWeight = 0f;
             BodyCamGunCam.Deactivate();
+            BodyCamAimDot.Reset();
+            BodyCamRenderSync.EndFrame();
             BodyCamBodyView.Clear();
             BodyCamThirdEffects.Tick(null, false);
 
@@ -1330,7 +1306,11 @@ namespace BodyCamera
             {
                 if (pair.Value != null)
                 {
-                    pair.Value.Active = false;
+                    var state = pair.Value;
+                    if (state.Active && state.HasLastTarkovState && state.CameraTransform != null &&
+                        Interop.IsLocal(state.Controller))
+                        state.CameraTransform.SetPositionAndRotation(state.LastTarkovPosition, state.LastTarkovRotation);
+                    state.Active = false;
                     ClearReactions(pair.Value);
                 }
             }
@@ -1346,10 +1326,6 @@ namespace BodyCamera
             state.Shot2Velocity = Vector3.zero;
         }
 
-        private static readonly Type PlayerBodyType =
-            Type.GetType("EFT.PlayerBody, Assembly-CSharp");
-
-        private static bool _warnedNoBodyType;
         private static bool _warnedBodyMissing;
         private static bool _warnedNoAnchor;
         private static bool _warnedNoCamera;
@@ -1371,6 +1347,9 @@ namespace BodyCamera
         {
             try
             {
+                if (!Interop.IsLocal(__instance))
+                    return;
+
                 var state = GetState(__instance);
 
                 if (!state.Active || !Plugin.Running)
@@ -1379,11 +1358,11 @@ namespace BodyCamera
                 if (!state.HasLastTarkovState)
                     return;
 
-                if (state.CameraTransform == null)
+                if (state.CameraTransform == null || __instance.Camera == null ||
+                    state.CameraTransform != __instance.Camera.transform)
                     return;
 
-                state.CameraTransform.position = state.LastTarkovPosition;
-                state.CameraTransform.rotation = state.LastTarkovRotation;
+                state.CameraTransform.SetPositionAndRotation(state.LastTarkovPosition, state.LastTarkovRotation);
             }
             catch (Exception ex)
             {
@@ -1397,6 +1376,10 @@ namespace BodyCamera
         {
             try
             {
+                if (!Interop.IsLocal(__instance))
+                    return;
+
+                BodyCamRenderSync.EndFrame();
                 var current = GetState(__instance);
 
                 bool enabled = Plugin.Running;
@@ -1417,8 +1400,9 @@ namespace BodyCamera
 
                 Camera activeCamera = FindCamera(__instance);
 
-                if (activeCamera != null &&
-                    current.CameraTransform != activeCamera.transform)
+                if (activeCamera == null) return;
+
+                if (current.CameraTransform != activeCamera.transform)
                 {
                     current.CameraTransform = activeCamera.transform;
                     current.HasLastTarkovState = false;
@@ -1703,24 +1687,18 @@ namespace BodyCamera
                 float third = Mathf.SmoothStep(0f, 1f, current.ThirdBlend);
                 Plugin.ThirdWeight = third;
 
+                // Match the original shoulder orbit, including horizontal chest smoothing.
+                Vector3 pivot = eyePosition + aimYaw * current.ChestLocal;
                 if (third > 0.0001f)
                 {
                     Vector3 thirdPosition = ThirdPersonPosition(
-                        current,
-                        playerTransform,
-                        eyePosition + aimYaw * current.ChestLocal,
-                        aimForward,
-                        chestDt);
-
+                        current, playerTransform, pivot, aimForward, chestDt);
                     targetPosition = Vector3.Lerp(targetPosition, thirdPosition, third);
                 }
                 else
                 {
                     current.ThirdDist = -1f;
                 }
-
-                BodyCamBodyView.Tick(player, current.ThirdBlend > 0.001f || gunCam);
-                BodyCamThirdEffects.Tick(Camera.main, current.ThirdBlend > 0.5f || gunCam);
 
                 current.CurrentPosition = targetPosition;
                 current.HasCurrentPosition = true;
@@ -1752,11 +1730,17 @@ namespace BodyCamera
                             1f))
                     * Mathf.Rad2Deg;
 
-                if (current.RollHoldTimer > 0f)
-                {
-                    current.RollHoldTimer -= Time.unscaledDeltaTime;
-                }
-                else if (Mathf.Abs(pitch) < 70f)
+                var leanMovement = player.MovementContext;
+                bool stabilize = BodyCamMovement.SteadyLean.Value && leanMovement != null &&
+                    !gunCam && !player.IsInPronePose && !leanMovement.InMountState;
+                float requestedLean = stabilize ? leanMovement.Tilt : 0f;
+                float animatedLean = stabilize ? leanMovement.SmoothedTilt : 0f;
+                // The original own-shot guard must not freeze an ongoing Q/E release.
+                bool releasingLean = current.Lean.Active && (sprinting ||
+                    Math.Abs(requestedLean - animatedLean) > 0.01f || Math.Abs(requestedLean) < 0.001f);
+                bool shotHold = current.RollHoldTimer > 0f;
+                if (shotHold) current.RollHoldTimer -= Time.unscaledDeltaTime;
+                if ((!shotHold || releasingLean) && Mathf.Abs(pitch) < 70f)
                 {
                     Quaternion gameNoRoll =
                         Quaternion.LookRotation(
@@ -1769,12 +1753,24 @@ namespace BodyCamera
                             (Quaternion.Inverse(gameNoRoll) * gameRotation)
                                 .eulerAngles.z);
 
-                    current.LookRoll = Mathf.Clamp(gameRoll, -25f, 25f);
+                    bool walking = current.SmoothedMoveSpeed > 0.1f ||
+                        (leanMovement != null && leanMovement.MovementDirection.sqrMagnitude > 0.001f);
+                    bool takingHit = BodyCamHit.ImpactActive;
+                    current.LookRoll = current.Lean.Filter(requestedLean, animatedLean,
+                        Mathf.Clamp(gameRoll, -25f, 25f), walking, takingHit);
+                    bool leanImpact = current.Lean.Active && takingHit;
+                    if (Plugin.DebugLogging.Value &&
+                        (leanImpact != current.WasLeanImpact || releasingLean != current.WasLeanRelease))
+                    {
+                        Plugin.Log.LogInfo($"[BodyCamera] Lean transition target={requestedLean:0.00} animated={animatedLean:0.00} " +
+                            $"game={gameRoll:0.00} roll={current.LookRoll:0.00} moving={walking} sprint={sprinting} impact={takingHit}.");
+                    }
+                    current.WasLeanImpact = leanImpact;
+                    current.WasLeanRelease = releasingLean;
                 }
 
                 current.LookYawRelativeToBody = relativeYaw;
                 current.LookPitch = pitch;
-                current.HasLookOffset = true;
 
                 Quaternion targetRotation = Quaternion.identity;
                 Quaternion leadRotation = Quaternion.identity;
@@ -1817,7 +1813,9 @@ namespace BodyCamera
                         current.GunDeadPitch = cameraUp;
                     }
 
-                    if (sprinting)
+                    // Track the current look in both modes while bypassed, so no
+                    // accumulated angle survives the switch back to first person.
+                    if (sprinting || CameraClearance.SkipDeadZone(thirdWanted, current.ThirdBlend))
                     {
                         current.DeadYaw = current.GunDeadYaw = targetYaw;
                         current.DeadPitch = current.GunDeadPitch = cameraUp;
@@ -2050,15 +2048,23 @@ namespace BodyCamera
                 current.CurrentPosition +=
                     bodyCameraRotation * shakePosition;
 
-                current.CameraTransform.rotation =
-                    bodyCameraRotation;
+                current.CameraTransform.SetPositionAndRotation(current.CurrentPosition, bodyCameraRotation);
 
-                current.CameraTransform.position =
-                    current.CurrentPosition;
+                bool thirdView = current.ThirdBlend > 0.001f;
+                if (!gunCam)
+                {
+                    current.RenderFrame = Time.frameCount;
+                    current.RenderRotation = bodyCameraRotation;
+                    BodyCamRenderSync.Begin(current, activeCamera);
+                }
+
+                BodyCamBodyView.Tick(player, thirdView || gunCam);
+                BodyCamThirdEffects.Tick(activeCamera, current.ThirdBlend > 0.5f || gunCam);
 
                 if (current.ThirdBlend <= 0.001f)
                     BodyCamLeftHand.Apply(current.CameraTransform);
 
+                BodyCamMagCheck.SetView(activeCamera);
                 BodyCamAimDot.Update(
                     player,
                     playerTransform,
@@ -2081,11 +2087,19 @@ namespace BodyCamera
                         $"TarkovADS={current.WasAiming} " +
                         $"Speed={current.SmoothedMoveSpeed:0.00} " +
                         $"VSpeed={current.SmoothedVerticalSpeed:0.00} " +
-                        $"Current={current.CurrentPosition}");
+                        $"Current={current.CurrentPosition} " +
+                        $"Lean={(player.MovementContext?.Tilt ?? 0f):0.00} Animated={animatedLean:0.00} Roll={current.LookRoll:0.00} " +
+                        $"ThirdDistance={current.ThirdDist:0.00} Sprint={sprinting} Steps={current.StepCount} " +
+                        $"SprintSounds={current.Steps.SprintSounds} SprintChanges={current.Steps.SprintChanges} " +
+                        $"SprintSteps={current.Steps.SprintSteps} SprintNodPeak={current.SprintNodPeak:0.00} " +
+                        $"Nod={current.StepPitchUp:0.00} ShakeK={shakeK:0.00}");
+                    current.SprintNodPeak = 0f;
                 }
             }
             catch (Exception ex)
             {
+                BodyCamRenderSync.EndFrame();
+                BodyCamBodyView.Clear();
                 Plugin.Log.LogError(
                     "[BodyCamera] Runtime error: " + ex);
             }
@@ -2098,24 +2112,17 @@ namespace BodyCamera
             state.HasChestRest = false;
             state.ChestPitch = 0f;
             state.HasInertialRotation = false;
-            state.HasLookOffset = false;
             state.WasAiming = false;
             state.HasAimingState = false;
             state.AdsBlend = 0f;
             state.ThirdBlend = Plugin.ThirdPerson ? 1f : 0f;
             state.ThirdAdsCut = false;
+            state.LoggedCorrection = false;
             state.ThirdDist = -1f;
             state.ShoulderBlend = Plugin.ShoulderSwapped ? 1f : 0f;
             state.LastTarkovPosition = Vector3.zero;
             state.LastTarkovRotation = Quaternion.identity;
             state.HasLastTarkovState = false;
-            state.StableAdsPosition = Vector3.zero;
-            state.StableAdsRotation = Quaternion.identity;
-            state.HasStableAdsState = false;
-            state.AdsCandidatePosition = Vector3.zero;
-            state.AdsCandidateRotation = Quaternion.identity;
-            state.AdsCandidateTimer = 0f;
-            state.HasAdsCandidate = false;
             state.AdsExitPosition = Vector3.zero;
             state.AdsExitNormalPosition = Vector3.zero;
             state.HasAdsExitPosition = false;
@@ -2127,12 +2134,14 @@ namespace BodyCamera
             state.LookYawRelativeToBody = 0f;
             state.LookPitch = 0f;
             state.LookRoll = 0f;
+            state.Lean = new LeanRoll();
             state.HasTurnYaw = false;
             state.TurnYawRate = 0f;
             state.TurnRoll = 0f;
             state.TurnRollVel = 0f;
             BodyCamHandling.Reset();
             state.RollHoldTimer = 0f;
+            state.WasLeanImpact = state.WasLeanRelease = false;
             ClearReactions(state);
             state.LogTimer = 0f;
             state.NextResolveTime = 0f;
@@ -2143,10 +2152,6 @@ namespace BodyCamera
             state.SmoothedMoveSpeed = 0f;
             state.SmoothedVerticalSpeed = 0f;
             state.SmoothedVelocity = Vector3.zero;
-            state.StridePhase = 0f;
-            state.StepIndex = 0;
-            state.StepVariation = 1f;
-            state.StepVariationTarget = 1f;
             state.SmoothedYawRate = 0f;
             state.TiltPitch = 0f;
             state.TiltRoll = 0f;
@@ -2157,11 +2162,9 @@ namespace BodyCamera
             state.CameraStepStart = float.NegativeInfinity;
             state.CameraStepInterval = StepTemplateDuration;
             state.StepCount = 0;
-            state.StepTime = 10f;
-            state.StepInterval = StepTemplateDuration;
+            state.Steps = new CameraSteps();
             state.StepAmp = 0f;
-            state.StepDistance = 0f;
-            state.StepFallback = false;
+            state.SprintNodPeak = 0f;
             state.StepPitchUp = 0f;
             state.StepYawRight = 0f;
             state.StepRollRight = 0f;
@@ -2291,72 +2294,23 @@ namespace BodyCamera
                 Mathf.Abs(state.SmoothedVerticalSpeed) >
                 Mathf.Max(2.5f, 1.2f * speed);
 
-            state.StepTime = Mathf.Min(state.StepTime + dt, 10f);
-
-            bool newStep = false;
-
-            float sinceRealStep = Time.unscaledTime - state.LastRealStepTime;
-
-            float stepLength =
-                Mathf.Lerp(0.55f, 0.95f, walk01) + 0.75f * run01;
-
-            bool receivedFootstep = state.PendingSteps > 0;
-            if (receivedFootstep)
+            bool sound = state.PendingSteps > 0;
+            state.PendingSteps = 0;
+            bool moving = speed > 0.05f || (sound && player.Velocity.sqrMagnitude > 0.0025f);
+            bool grounded = sprinting && !airborne && player.MovementContext != null &&
+                            player.MovementContext.IsGrounded;
+            float foot = grounded && moving ? ReadSprintFoot(player) : 0f;
+            float now = Time.unscaledTime;
+            if (state.Steps.Observe(sprinting, moving, grounded, foot, sound, now))
             {
-                state.PendingSteps = 0;
-                state.LastRealStepTime = Time.unscaledTime;
-                state.StepDistance = 0f;
-                state.StepFallback = false;
-
-                newStep = speed > 0.05f && state.StepTime > 0.15f;
-            }
-            else if (!airborne &&
-                     speed > 0.4f &&
-                     sinceRealStep > Mathf.Max(0.4f, 1.15f * state.StepInterval))
-            {
-                if (!state.StepFallback)
-                {
-                    state.StepFallback = true;
-
-                    if (sinceRealStep < 2f)
-                        state.StepDistance = stepLength;
-                }
-
-                state.StepDistance += speed * dt;
-
-                if (state.StepDistance >= stepLength)
-                {
-                    state.StepDistance = Mathf.Min(state.StepDistance - stepLength, stepLength);
-                    newStep = true;
-                }
-            }
-            else if (speed <= 0.4f)
-            {
-                state.StepDistance = 0f;
-                state.StepFallback = false;
-            }
-
-            if (newStep)
-            {
-                float interval = state.StepTime;
-
-                if (state.StepCount > 0 && interval > 0.2f && interval < 1.2f)
-                {
-                    state.StepInterval =
-                        Mathf.Lerp(state.StepInterval, interval, 0.5f);
-                }
-
+                // Walking keeps the 1.1.0 sound timestamp. During sprint both
+                // animation and audio are observed at the local camera update.
+                float stamp = sprinting ? now : state.PendingStepTime;
+                float elapsed = stamp - state.CameraStepStart;
+                if (elapsed > 0.2f && elapsed < 1.2f)
+                    state.CameraStepInterval = Mathf.Lerp(state.CameraStepInterval, elapsed, 0.5f);
+                state.CameraStepStart = stamp;
                 state.StepCount++;
-                state.StepTime = 0f;
-            }
-
-            // Estimated steps still drive weapon cadence. Camera phase follows sound events only.
-            if (receivedFootstep && (speed > 0.05f || player.Velocity.sqrMagnitude > 0.0025f))
-            {
-                float interval = state.PendingStepTime - state.CameraStepStart;
-                if (interval > 0.2f && interval < 1.2f)
-                    state.CameraStepInterval = Mathf.Lerp(state.CameraStepInterval, interval, 0.5f);
-                state.CameraStepStart = state.PendingStepTime;
                 state.StepAmp = nodSize * UnityEngine.Random.Range(0.7f, 1.3f);
 
                 float speedAmp = Mathf.Lerp(0.45f, 1f, walk01) + 0.4f * run01;
@@ -2369,7 +2323,7 @@ namespace BodyCamera
             }
 
             _gunStepCount = state.StepCount;
-            _gunStepInterval = state.StepInterval;
+            _gunStepInterval = state.CameraStepInterval;
             _gunStepStamp = Time.time;
 
             float stepDuration =
@@ -2422,6 +2376,9 @@ namespace BodyCamera
                     state.StepPitchVel = state.StepRollVel = state.StepYawVel = 0f;
                 }
             }
+
+            if (sprinting)
+                state.SprintNodPeak = Mathf.Max(state.SprintNodPeak, Mathf.Abs(state.StepPitchUp));
 
             float swayTarget = airborne ? 0f : Mathf.InverseLerp(0.3f, 0.9f, speed);
 
@@ -2486,7 +2443,7 @@ namespace BodyCamera
                     9.81f) *
                 0.25f;
 
-            float targetRoll =
+            float targetRoll = state.Lean.Active ? 0f :
                 -(Mathf.Clamp(rightSpeed, -3f, 3f) * 0.8f +
                   Mathf.Clamp(bank, -5f, 5f)) * tilt;
 
@@ -2548,38 +2505,8 @@ namespace BodyCamera
             roll = bobRoll + state.TiltRoll;
         }
 
-        private static readonly RaycastHit[] _thirdHits = new RaycastHit[16];
-        private static int _thirdMask;
-        private static bool _thirdMaskLookup;
-
-        private static int ThirdMask()
-        {
-            if (_thirdMaskLookup)
-                return _thirdMask;
-
-            _thirdMaskLookup = true;
-            _thirdMask = Physics.DefaultRaycastLayers;
-
-            try
-            {
-                var type = typeof(Player).Assembly.GetType("LayersMaskController");
-                var field = type != null
-                    ? type.GetField("HighPolyWithTerrainMask", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                    : null;
-                object value = field != null ? field.GetValue(null) : null;
-
-                if (value is LayerMask)
-                    _thirdMask = ((LayerMask)value).value;
-                else if (value is int)
-                    _thirdMask = (int)value;
-            }
-            catch
-            {
-            }
-
-            return _thirdMask;
-        }
-
+        // Passing RaycastHit[] implicitly allocates a native copy and loses the results.
+        private static readonly Il2CppStructArray<RaycastHit> _thirdHits = new(16);
         private static Vector3 ThirdPersonPosition(
             BodyCamState current, Transform self, Vector3 pivot, Vector3 aimForward, float dt)
         {
@@ -2603,7 +2530,7 @@ namespace BodyCamera
                 Plugin.ShoulderSwapped ? 1f : 0f,
                 Time.unscaledDeltaTime / 0.3f);
 
-            float side = 1f - 2f * Mathf.SmoothStep(0f, 1f, current.ShoulderBlend);
+            float side = CameraClearance.ShoulderSide(current.ShoulderBlend);
 
             Vector3 offset = new Vector3(
                 Plugin.ThirdPersonX.Value * side,
@@ -2614,14 +2541,17 @@ namespace BodyCamera
             float full = delta.magnitude;
 
             if (full < 0.001f)
+            {
+                current.ThirdDist = 0f;
                 return pivot;
+            }
 
             Vector3 dir = delta / full;
             float allowed = full;
             const float radius = 0.12f;
 
             int n = Physics.SphereCastNonAlloc(
-                pivot, radius, dir, _thirdHits, full, ThirdMask(), QueryTriggerInteraction.Ignore);
+                pivot, radius, dir, _thirdHits, full, Interop.SceneMask, QueryTriggerInteraction.Ignore);
 
             for (int i = 0; i < n; i++)
             {
@@ -2630,16 +2560,10 @@ namespace BodyCamera
                 if (col == null || (self != null && col.transform.IsChildOf(self)))
                     continue;
 
-                if (_thirdHits[i].distance <= 0f)
-                    continue;
-
-                allowed = Mathf.Min(allowed, Mathf.Max(0.05f, _thirdHits[i].distance - 0.03f));
+                allowed = CameraClearance.Limit(allowed, _thirdHits[i].distance);
             }
 
-            if (current.ThirdDist < 0f || allowed < current.ThirdDist)
-                current.ThirdDist = allowed;
-            else
-                current.ThirdDist = Mathf.Lerp(current.ThirdDist, allowed, 1f - Mathf.Exp(-5f * dt));
+            current.ThirdDist = CameraClearance.Follow(current.ThirdDist, allowed, dt);
 
             return pivot + dir * current.ThirdDist;
         }
@@ -2865,23 +2789,7 @@ namespace BodyCamera
             state.LocalPlayerTransform =
                 player.GetComponent<Transform>();
 
-            if (PlayerBodyType == null)
-            {
-                if (!_warnedNoBodyType)
-                {
-                    _warnedNoBodyType = true;
-
-                    Plugin.Log.LogError(
-                        "[BodyCamera] EFT.PlayerBody type was not found.");
-                }
-
-                return false;
-            }
-
-            Component body =
-                player.GetComponentInChildren(
-                    PlayerBodyType,
-                    true);
+            PlayerBody body = player.PlayerBody;
 
             if (body == null)
             {
@@ -2896,23 +2804,8 @@ namespace BodyCamera
                 return false;
             }
 
-            if (Plugin.DebugLogging.Value && !_dumpedHierarchy)
-            {
-                _dumpedHierarchy = true;
-
-                Plugin.Log.LogInfo(
-                    $"[BodyCamera] PlayerBody found: " +
-                    $"{body.transform.name}. " +
-                    "Dumping transform hierarchy:");
-
-                DumpHierarchy(
-                    body.transform,
-                    0,
-                    250);
-            }
-
             Transform anchor =
-                FindBestBodyAnchor(body.transform);
+                player.PlayerBones?.Ribcage?.Original ?? FindBestBodyAnchor(body.transform);
 
             if (anchor == null)
             {
@@ -2920,9 +2813,12 @@ namespace BodyCamera
                 {
                     _warnedNoAnchor = true;
 
-                    Plugin.Log.LogWarning(
-                        "[BodyCamera] No suitable torso anchor found. " +
-                        "See the hierarchy dump above.");
+                    Plugin.Log.LogWarning("[BodyCamera] No suitable torso anchor found.");
+                    if (Plugin.DebugLogging.Value && !_dumpedHierarchy)
+                    {
+                        _dumpedHierarchy = true;
+                        DumpHierarchy(body.transform, 0, 250);
+                    }
                 }
 
                 return false;
@@ -2956,43 +2852,18 @@ namespace BodyCamera
             _warnedBodyMissing = false;
             _warnedNoAnchor = false;
 
-            Plugin.Log.LogInfo(
-                $"[BodyCamera] RESOLVED " +
-                $"Body={body.transform.name} " +
-                $"Anchor={state.AnchorName} " +
-                $"Camera={camera.name}");
+            if (Plugin.DebugLogging.Value)
+                Plugin.Log.LogInfo(
+                    $"[BodyCamera] RESOLVED " +
+                    $"Body={body.transform.name} " +
+                    $"Anchor={state.AnchorName} " +
+                    $"Camera={camera.name}");
 
             return true;
         }
 
-        private static readonly List<Camera> CameraBuffer =
-            new List<Camera>(8);
-
-        private static Camera FindCamera(
-            PlayerCameraController controller)
-        {
-            controller.GetComponentsInChildren(true, CameraBuffer);
-
-            if (CameraBuffer.Count == 0)
-                return Camera.main;
-
-            Camera mainCamera = Camera.main;
-
-            if (mainCamera != null &&
-                mainCamera.enabled &&
-                CameraBuffer.Contains(mainCamera))
-                return mainCamera;
-
-            for (int i = 0; i < CameraBuffer.Count; i++)
-            {
-                Camera cam = CameraBuffer[i];
-
-                if (cam != null && cam.enabled)
-                    return cam;
-            }
-
-            return CameraBuffer[0];
-        }
+        private static Camera FindCamera(PlayerCameraController controller) =>
+            controller != null ? controller.Camera : null;
 
         private static Transform FindBestBodyAnchor(
             Transform root)
@@ -3215,7 +3086,7 @@ namespace BodyCamera
             {
                 var mainPlayer = Singleton<GameWorld>.Instance?.MainPlayer;
 
-                if (mainPlayer != null && ReferenceEquals(mainPlayer, __instance))
+                if (mainPlayer != null && Interop.Same(mainPlayer, __instance))
                     BodyCamAdjust.NoteCombat();
             }
             catch
@@ -3242,13 +3113,12 @@ namespace BodyCamera
         {
             var mainPlayer = Singleton<GameWorld>.Instance?.MainPlayer;
 
-            if (mainPlayer == null || mainPlayer.HandsController != __instance)
+            if (mainPlayer == null || !Interop.Same(mainPlayer.HandsController, __instance))
                 return;
 
             BodyCamAdjust.NoteCombat();
             BodyCamRecoil.OnShot();
             BodyCamLateUpdatePatch.ApplyShotReaction();
-            BodyCamRecoilProbe.OnShot(__instance, mainPlayer);
             BodyCamSounds.OnShot();
         }
     }
@@ -3285,49 +3155,7 @@ namespace BodyCamera
 
     internal static class SprintState
     {
-        private static Func<Player, bool> _getter;
-        private static bool _lookedUp;
-
-        internal static bool IsSprinting(Player player)
-        {
-            if (player == null)
-                return false;
-
-            if (!_lookedUp)
-            {
-                _lookedUp = true;
-
-                try
-                {
-                    PropertyInfo prop = typeof(Player).GetProperty(
-                        "IsSprintEnabled",
-                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-                    MethodInfo get = prop != null ? prop.GetGetMethod(true) : null;
-
-                    if (get != null && get.ReturnType == typeof(bool))
-                        _getter = (Func<Player, bool>)Delegate.CreateDelegate(typeof(Func<Player, bool>), get);
-                    else
-                        Plugin.Log.LogWarning("[BodyCamera] Player.IsSprintEnabled not found; sprint is not checked for ADS.");
-                }
-                catch (Exception ex)
-                {
-                    Plugin.Log.LogWarning("[BodyCamera] Sprint check unavailable: " + ex.Message);
-                }
-            }
-
-            if (_getter == null)
-                return false;
-
-            try
-            {
-                return _getter(player);
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        internal static bool IsSprinting(Player player) => player != null && player.IsSprintEnabled;
     }
 
     internal static class ConfigMigration
@@ -3407,7 +3235,7 @@ namespace BodyCamera
                     range,
                     new ConfigurationManagerAttributes { Order = order, IsAdvanced = advanced ? true : (bool?)null, Browsable = false }));
 
-            BodyCamMenu.Register(section, key, order, entry);
+            BodyCamMenu.Register(section, key, entry);
 
             string oldValue;
 

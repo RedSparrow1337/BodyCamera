@@ -32,7 +32,8 @@ namespace BodyCamera
         internal static ConfigEntry<float> CfgScale;
         internal static ConfigEntry<bool> CfgSound;
         internal static ConfigEntry<float> CfgBatteryDrain;
-        internal static ConfigEntry<float> CfgCurve;
+        private static ConfigEntry<float> CfgCurve;
+        private static OverlayCurve _curve;
 
         private const int BatteryBars = 4;
         private static GameWorld _batteryWorld;
@@ -47,7 +48,6 @@ namespace BodyCamera
         private const float NameSize = 24f;
         private const float ConnectedSize = 36f;
         private const float MagSize = 20f;
-        private const float AmmoSize = 14f;
 
         private static float _connectedUntil = -100f;
         private static bool _overlaySoundPending;
@@ -59,9 +59,6 @@ namespace BodyCamera
         private static int _clockSecond = -1;
         private static float _nextClock;
 
-        private static FieldInfo _gameDateTimeField;
-        private static MethodInfo _calculate;
-        private static bool _timeLookup;
 
         private static string _nameSource;
         private static float _nameMaxW = -1f;
@@ -85,7 +82,7 @@ namespace BodyCamera
                 null, 101, null, null);
 
             CfgEnabled = ConfigMigration.Bind(
-                Plugin.SecOverlay, "Overlay Enabled", true,
+                Plugin.SecOverlay, "Overlay Enabled", false,
                 "Overlay text (v1 / v2); the mag check count is a separate setting.",
                 null, 100, null, null);
 
@@ -115,18 +112,18 @@ namespace BodyCamera
                 null, 80, null, null);
 
             CfgSound = ConfigMigration.Bind(
-                Plugin.SecOverlay, "Overlay Sound", true,
+                Plugin.SecOverlay, "Overlay Sound", false,
                 "Short beep when the overlay appears.",
                 null, 75, null, null);
 
             CfgScale = ConfigMigration.Bind(
-                Plugin.SecOverlay, "Overlay Scale", 1.29f,
+                Plugin.SecOverlay, "Overlay Scale", 1.24f,
                 "Size of the overlay text and icons.",
                 new AcceptableValueRange<float>(0.5f, 2.0f), 70, null, null);
 
             CfgCurve = ConfigMigration.Bind(
                 Plugin.SecOverlay, "Overlay Curve", 0.00f,
-                "Bends the overlay like the lens (needs Lens Effects).",
+                "Curves overlay text and icons near the screen edges. 0 keeps them straight.",
                 new AcceptableValueRange<float>(0f, 1f), 68, null, null);
         }
 
@@ -221,6 +218,7 @@ namespace BodyCamera
             if (Event.current == null || Event.current.type != EventType.Repaint)
                 return;
 
+            _curve = new OverlayCurve(Screen.width, Screen.height, CfgCurve?.Value ?? 0f);
             BodyCamMagCheck.Tick();
 
             DrawCamLabel();
@@ -251,7 +249,7 @@ namespace BodyCamera
                     float w = TextWidth("CAM CONNECTED", size);
 
                     DrawVhs("CAM CONNECTED", Screen.width * 0.5f - w * 0.5f,
-                        Screen.height * 0.42f - LineHeight(size) * 0.5f, size, Green, a);
+                        Screen.height * 0.42f - LineHeight(size) * 0.5f, size, Green, a, false);
                     return;
                 }
 
@@ -265,18 +263,15 @@ namespace BodyCamera
 
                 CornerUsed[0] = CornerUsed[1] = CornerUsed[2] = CornerUsed[3] = 0f;
 
-                if (!showText)
+                if (showText)
                 {
-                }
-                else if (V2)
-                {
-                    V2Info(world, player, now, s);
-                }
-                else
-                {
-                    DrawPlay(s, screen);
-                    DrawInfo(world, now, s, screen);
-                    DrawRec(now, s, screen);
+                    if (V2) V2Info(world, player, now, s);
+                    else
+                    {
+                        DrawPlay(s, screen);
+                        DrawInfo(world, now, s, screen);
+                        DrawRec(now, s, screen);
+                    }
                 }
 
                 DrawMagCheck(screen);
@@ -331,7 +326,7 @@ namespace BodyCamera
 
             if (battery)
             {
-                if (!ReferenceEquals(_batteryWorld, world))
+                if (!Interop.Same(_batteryWorld, world))
                 {
                     _batteryWorld = world;
                     _batteryStart = now;
@@ -444,6 +439,7 @@ namespace BodyCamera
                 Rect r = new Rect(rec.x, capTop + (cap - dot) * 0.5f, dot, dot);
                 float o = Mathf.Max(1f, size / 18f);
 
+                r.y += _curve.Offset(r.center.x, r.center.y);
                 GUI.color = Shadow;
                 GUI.DrawTexture(new Rect(r.x + o, r.y + o, r.width, r.height), _dot);
                 GUI.color = Red;
@@ -485,7 +481,7 @@ namespace BodyCamera
 
             float margin = V2Margin * s;
             float right = Screen.width - margin - iconSize - iconGap;
-            float y = margin + TopCurveShift(Mathf.Max(0.3f, Screen.height / 1080f));
+            float y = margin;
 
             DrawVhs(line1, right - w1, y, size, Text, 1f);
 
@@ -508,6 +504,7 @@ namespace BodyCamera
                     r = new Rect(r.xMax - w, r.y, w, r.height);
                 }
 
+                r.y += _curve.Offset(r.center.x, r.center.y);
                 GUI.color = Color.white;
                 GUI.DrawTexture(r, icon);
             }
@@ -543,7 +540,8 @@ namespace BodyCamera
                 tex.filterMode = FilterMode.Trilinear;
                 tex.hideFlags = HideFlags.HideAndDontSave;
                 _v2Icon = tex;
-                Plugin.Log.LogInfo("[BodyCamera] Overlay icon loaded: " + path);
+                if (Plugin.DebugLogging.Value)
+                    Plugin.Log.LogInfo("[BodyCamera] Overlay icon loaded: " + path);
             }
             catch (Exception ex)
             {
@@ -558,39 +556,17 @@ namespace BodyCamera
             float a = BodyCamMagCheck.Alpha;
             string text = BodyCamMagCheck.Text;
 
-            if (a < 0.01f || !BodyCamMagCheck.HasRect || string.IsNullOrEmpty(text))
+            if (a < 0.01f || string.IsNullOrEmpty(text) ||
+                !BodyCamMagCheck.TryGetCounterPosition(out Vector2 point))
                 return;
 
-            string ammo = "";
             float size = MagSize * s;
-            float ammoSize = AmmoSize * s;
-
             float w1 = TextWidth(text, size);
-            float w2 = ammo.Length > 0 ? TextWidth(ammo, ammoSize) : 0f;
-            float h1 = LineHeight(size);
-            float h2 = ammo.Length > 0 ? LineHeight(ammoSize) : 0f;
-
-            float padX = 7f * s;
             float padY = 4f * s;
-            float w = Mathf.Max(w1, w2) + padX * 2f;
-            float h = h1 + h2 + padY * 2f;
-
-            Rect m = BodyCamMagCheck.MagRect;
-
-            Vector2 anchor = BodyCamLens.PictureToOverlay(
-                new Vector2(m.xMax, m.yMin));
-            Vector2 anchorLeft = BodyCamLens.PictureToOverlay(
-                new Vector2(m.xMin, m.yMin));
-
-            float gap = 3f * s;
-            float x = anchor.x + gap;
-            float y = anchor.y;
-
-            if (x + w > Screen.width - 4f)
-                x = anchorLeft.x - gap - w;
-
-            x = Mathf.Clamp(x, 4f, Screen.width - w - 4f);
-            y = Mathf.Clamp(y, 4f, Screen.height - h - 4f);
+            float w = w1 + 14f * s;
+            float h = LineHeight(size) + padY * 2f;
+            float x = Mathf.Clamp(point.x - w * 0.5f, 4f, Screen.width - w - 4f);
+            float y = Mathf.Clamp(point.y - h * 0.5f, 4f, Screen.height - h - 4f);
 
             Rect r = new Rect(Mathf.Round(x), Mathf.Round(y), Mathf.Round(w), Mathf.Round(h));
             Color c = BodyCamMagCheck.IsEmpty ? Red : (BodyCamMagCheck.IsLow ? Orange : Green);
@@ -599,10 +575,7 @@ namespace BodyCamera
             GUI.DrawTexture(r, Texture2D.whiteTexture);
             DrawFrame(r, Mathf.Max(1f, Mathf.Round(s)), new Color(c.r, c.g, c.b, 0.85f * a));
 
-            DrawVhs(text, r.x + (r.width - w1) * 0.5f, r.y + padY, size, c, a);
-
-            if (ammo.Length > 0)
-                DrawVhs(ammo, r.x + (r.width - w2) * 0.5f, r.y + padY + h1, ammoSize, c, a);
+            DrawVhs(text, r.x + (r.width - w1) * 0.5f, r.y + padY, size, c, a, false);
         }
 
         private static void DrawFrame(Rect r, float t, Color c)
@@ -625,20 +598,12 @@ namespace BodyCamera
             bool bottom = corner == OverlayCorner.BottomLeft || corner == OverlayCorner.BottomRight;
 
             float mx = MarginX * screen;
-            float my = MarginY * screen + (bottom ? 0f : TopCurveShift(screen));
+            float my = MarginY * screen;
 
             float x = right ? Screen.width - mx - w : mx;
             float y = bottom ? Screen.height - my - used - h : my + used;
 
             return new Vector2(x, y);
-        }
-
-        private static float TopCurveShift(float screen)
-        {
-            if (CfgCurve == null || !BodyCamLens.IsActive())
-                return 0f;
-
-            return 45f * Mathf.Clamp01(CfgCurve.Value) * screen;
         }
 
         private static int BatteryLevel(float now)
@@ -678,6 +643,7 @@ namespace BodyCamera
             if (tex == null)
                 return;
 
+            r.y += _curve.Offset(r.center.x, r.center.y);
             GUI.color = Shadow;
             GUI.DrawTexture(new Rect(r.x + o, r.y + o, r.width, r.height), tex);
             GUI.color = Pink;
@@ -830,20 +796,21 @@ namespace BodyCamera
             return BodyCamFont.Ready ? BodyCamFontData.Ascent * size / BodyCamFontData.RenderSize : size * 0.95f;
         }
 
-        private static void DrawVhs(string text, float x, float y, float size, Color color, float alpha)
+        private static void DrawVhs(string text, float x, float y, float size, Color color, float alpha, bool curved = true)
         {
             if (string.IsNullOrEmpty(text))
                 return;
 
             if (BodyCamFont.Ready)
             {
-                BodyCamFont.DrawVhs(text, x, y, size, color, alpha);
+                BodyCamFont.DrawVhs(text, x, y, size, color, alpha, curved ? _curve : default);
                 return;
             }
 
             GUIStyle st = Fallback(size);
             Content.text = text;
             Vector2 sz = st.CalcSize(Content);
+            if (curved) y += _curve.Offset(x + sz.x * 0.5f, y + sz.y * 0.5f);
             float o = Mathf.Max(1f, size / 14f);
 
             GUI.color = new Color(Shadow.r, Shadow.g, Shadow.b, Shadow.a * alpha);
@@ -879,34 +846,13 @@ namespace BodyCamera
 
             try
             {
-                if (!_timeLookup)
-                {
-                    _timeLookup = true;
-
-                    const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                    _gameDateTimeField = typeof(GameWorld).GetField("GameDateTime", all);
-
-                    if (_gameDateTimeField != null)
-                        _calculate = _gameDateTimeField.FieldType.GetMethod("Calculate", all, null, Type.EmptyTypes, null);
-
-                    if (_calculate == null)
-                        Plugin.Log.LogWarning("[BodyCamera] Raid time not found, the overlay clock uses PC time.");
-                }
-
-                if (_calculate == null)
-                    return false;
-
-                object gdt = _gameDateTimeField.GetValue(world);
-
-                if (gdt == null)
-                    return false;
-
-                time = (DateTime)_calculate.Invoke(gdt, null);
+                var clock = world?.GameDateTime;
+                if (clock == null) return false;
+                time = new DateTime(clock.Calculate().Ticks);
                 return true;
             }
             catch
             {
-                _calculate = null;
                 return false;
             }
         }

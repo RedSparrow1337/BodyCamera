@@ -1,13 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.1</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <AssemblyName>BodyCamera</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>2.0.0</Version>
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
     <RootNamespace>BodyCamera</RootNamespace>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
-    <SptRoot Condition="'$(SptRoot)' == ''">D:\SPT</SptRoot>
+    <SptRoot Condition="'$(SptRoot)' == ''">D:\SPT5</SptRoot>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="beep.wav" />
@@ -17,66 +19,14 @@
     <EmbeddedResource Include="adjust3.wav" />
     <EmbeddedResource Include="adjust4.wav" />
     <EmbeddedResource Include="vcr_font.png" />
-    <EmbeddedResource Include="LensDirt.png" />
     <EmbeddedResource Include="menu_icons.png" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="BepInEx">
-      <HintPath>$(SptRoot)\BepInEx\core\BepInEx.dll</HintPath>
+    <Reference Include="$(SptRoot)\BepInEx\core\BepInEx.Core.dll;$(SptRoot)\BepInEx\core\BepInEx.Unity.IL2CPP.dll;$(SptRoot)\BepInEx\core\Il2CppInterop.Runtime.dll;$(SptRoot)\BepInEx\core\SemanticVersioning.dll;$(SptRoot)\BepInEx\plugins\sptushonka\SPTushonka.Reflection.dll">
       <Private>false</Private>
     </Reference>
-    <Reference Include="0Harmony">
-      <HintPath>$(SptRoot)\BepInEx\core\0Harmony.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.CoreModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.AudioModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.AudioModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.PhysicsModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.InputLegacyModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.InputLegacyModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.IMGUIModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.IMGUIModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.ImageConversionModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.ScreenCaptureModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.ScreenCaptureModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.TextRenderingModule">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.TextRenderingModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="spt-reflection">
-      <HintPath>$(SptRoot)\BepInEx\plugins\spt\spt-reflection.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Comfort">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\Comfort.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Assembly-CSharp">
-      <HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll</HintPath>
+    <Reference Include="$(SptRoot)\BepInEx\interop\*.dll" Exclude="$(SptRoot)\BepInEx\interop\Newtonsoft.Json.dll">
       <Private>false</Private>
     </Reference>
   </ItemGroup>
 </Project>
-

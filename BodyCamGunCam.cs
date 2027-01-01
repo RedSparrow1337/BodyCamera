@@ -45,7 +45,6 @@ namespace BodyCamera
         private static float _nextEnd;
         private static bool _loggedEnd;
         private static readonly List<Renderer> _renderers = new List<Renderer>();
-        private static readonly Vector3[] _corners = new Vector3[8];
 
         private static bool _moved;
         private static Vector3 _savedPosition;
@@ -84,7 +83,7 @@ namespace BodyCamera
             if (!_hooked)
             {
                 _hooked = true;
-                Camera.onPreCull += OnPreCull;
+                Camera.onPreCull += (Action<Camera>)OnPreCull;
             }
 
             var wait = new WaitForEndOfFrame();
@@ -92,6 +91,7 @@ namespace BodyCamera
             while (true)
             {
                 yield return wait;
+                BodyCamRenderSync.EndFrame();
 
                 try
                 {
@@ -120,7 +120,7 @@ namespace BodyCamera
 
             try
             {
-                var fc = player.HandsController as Player.FirearmController;
+                var fc = player.HandsController?.TryCast<Player.FirearmController>();
 
                 if (fc == null)
                 {
@@ -139,7 +139,7 @@ namespace BodyCamera
 
                 object weapon = fc.Item;
 
-                if (!ReferenceEquals(weapon, _weapon))
+                if (!Interop.Same(weapon, _weapon))
                 {
                     _weapon = weapon;
                     _weaponTime = Time.unscaledTime;
@@ -199,7 +199,13 @@ namespace BodyCamera
 
         private static void OnPreCull(Camera cam)
         {
-            if (!Active || _moved || cam == null || cam != _camera || _fireport == null)
+            if (!Active)
+            {
+                BodyCamRenderSync.Apply(cam, "Unity pre-cull");
+                return;
+            }
+
+            if (_moved || cam == null || cam != _camera || _fireport == null)
                 return;
 
             try
@@ -276,7 +282,7 @@ namespace BodyCamera
             _pts.Clear();
 
             _renderers.Clear();
-            _weaponModel.GetComponentsInChildren(false, _renderers);
+            _renderers.AddRange(_weaponModel.GetComponentsInChildren<Renderer>(false));
 
             Vector3 origin = _fireport.position;
             float best = float.NegativeInfinity;
@@ -292,8 +298,8 @@ namespace BodyCamera
                 Bounds b;
                 Matrix4x4 m;
 
-                var mr = r as MeshRenderer;
-                var smr = r as SkinnedMeshRenderer;
+                var mr = r?.TryCast<MeshRenderer>();
+                var smr = r?.TryCast<SkinnedMeshRenderer>();
 
                 if (mr != null)
                 {

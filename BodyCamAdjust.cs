@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
@@ -23,8 +22,6 @@ namespace BodyCamera
         private static float _nextRandom = -1f;
         private static float _calmSince = -1f;
         private static float _lastCombat = -100f;
-        private static readonly Dictionary<Type, PropertyInfo> _idling = new Dictionary<Type, PropertyInfo>();
-        private static bool _loggedIdling;
 
         private const float FrameTime = 1f / 30f;
         private const float OffSwitchTime = 1.65f;
@@ -71,7 +68,7 @@ namespace BodyCamera
         internal static void BindConfig()
         {
             CfgEnabled = ConfigMigration.Bind(
-                Plugin.SecGeneral, "Toggle Animation", true,
+                Plugin.SecGeneral, "Toggle Animation", false,
                 "A hand adjusts the camera when BodyCam is turned on or off.",
                 null, 80, null, null);
 
@@ -86,12 +83,12 @@ namespace BodyCamera
                 new AcceptableValueRange<float>(0.00f, 60.00f), 78, null, null);
 
             CfgHand = ConfigMigration.Bind(
-                Plugin.SecGeneral, "Toggle Hand", true,
+                Plugin.SecGeneral, "Toggle Hand", false,
                 "Left hand reaches to the camera in that animation (experimental).",
                 null, 77, null, null);
 
             CfgRandom = ConfigMigration.Bind(
-                Plugin.SecGeneral, "Random Readjust", true,
+                Plugin.SecGeneral, "Random Readjust", false,
                 "Now and then a hand adjusts the camera (not in a fight, not with busy hands).",
                 null, 76, null, null);
         }
@@ -252,51 +249,22 @@ namespace BodyCamera
                 if (pwa != null && pwa.IsAiming)
                     return false;
 
-                object hands = player.HandsController;
+                var hands = player.HandsController?.TryCast<Player.ItemHandsController>();
 
                 if (hands == null)
                     return false;
 
-                string name = hands.GetType().Name;
+                string name = hands.GetIl2CppType().Name;
 
                 if (name.Contains("Meds") || name.Contains("Grenade") || name.Contains("QuickUse"))
                     return false;
 
-                return HandsIdle(hands);
+                return hands.CurrentHandsOperation?.GetIl2CppType().Name.EndsWith("Idling", StringComparison.Ordinal) == true;
             }
             catch
             {
                 return false;
             }
-        }
-
-        private static bool HandsIdle(object hands)
-        {
-            Type t = hands.GetType();
-            PropertyInfo p;
-
-            if (!_idling.TryGetValue(t, out p))
-            {
-                p = null;
-
-                for (Type x = t; x != null && p == null; x = x.BaseType)
-                    p = x.GetProperty("CurrentOperation",
-                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-
-                _idling[t] = p;
-
-                if (p == null && !_loggedIdling)
-                {
-                    _loggedIdling = true;
-                    Plugin.Log.LogWarning("[BodyCamera] Random readjust: " + t.Name + ".CurrentOperation not found, waits.");
-                }
-            }
-
-            if (p == null)
-                return false;
-
-            object op = p.GetValue(hands, null);
-            return op != null && op.GetType().Name.EndsWith("Idling", StringComparison.Ordinal);
         }
 
         private static void Begin()

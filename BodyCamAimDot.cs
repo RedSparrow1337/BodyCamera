@@ -1,5 +1,5 @@
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using System;
-using System.Reflection;
 using EFT;
 using UnityEngine;
 
@@ -10,15 +10,7 @@ namespace BodyCamera
         private const float MaxDistance = 500f;
         private const float FadeTime = 0.1f;
 
-        private static readonly RaycastHit[] _hits = new RaycastHit[24];
-        private static int _mask;
-        private static bool _maskLookup;
-
-        private static Type _handsType;
-        private static PropertyInfo _dirProp;
-        private static PropertyInfo _fireportProp;
-        private static FieldInfo _originalField;
-
+        private static readonly Il2CppStructArray<RaycastHit> _hits = new(24);
         private static bool _want;
         private static bool _hasPoint;
         private static Vector2 _gui;
@@ -41,7 +33,7 @@ namespace BodyCamera
                     return;
 
                 Vector3 point = origin + dir * MaxDistance;
-                int n = Physics.RaycastNonAlloc(origin, dir, _hits, MaxDistance, Mask(), QueryTriggerInteraction.Ignore);
+                int n = Physics.RaycastNonAlloc(origin, dir, _hits, MaxDistance, Interop.SceneMask | Interop.HitMask, QueryTriggerInteraction.Ignore);
                 float best = MaxDistance;
 
                 for (int i = 0; i < n; i++)
@@ -99,7 +91,7 @@ namespace BodyCamera
 
             EnsureTexture();
 
-            Vector2 p = BodyCamLens.PictureToOverlay(_gui);
+            Vector2 p = _gui;
             float s = Mathf.Max(0.5f, Screen.height / 1080f);
             float size = Mathf.Round(6f * s);
             Rect r = new Rect(Mathf.Round(p.x - size * 0.5f), Mathf.Round(p.y - size * 0.5f), size, size);
@@ -143,32 +135,12 @@ namespace BodyCamera
             origin = Vector3.zero;
             dir = Vector3.forward;
 
-            object hands = player.HandsController;
-
-            if (hands == null)
-                return false;
-
-            Type t = hands.GetType();
-
-            if (t != _handsType)
-            {
-                _handsType = t;
-                const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                _dirProp = Find(t, "WeaponDirection", all);
-                _fireportProp = Find(t, "CurrentFireport", all);
-                _originalField = _fireportProp != null ? _fireportProp.PropertyType.GetField("Original", all) : null;
-            }
-
-            if (_dirProp == null || _fireportProp == null || _originalField == null)
-                return false;
-
-            object fp = _fireportProp.GetValue(hands, null);
-            Transform muzzle = fp != null ? _originalField.GetValue(fp) as Transform : null;
-
+            var hands = player.HandsController?.TryCast<Player.FirearmController>();
+            Transform muzzle = hands?.CurrentFireport?.Original;
             if (muzzle == null)
                 return false;
 
-            dir = (Vector3)_dirProp.GetValue(hands, null);
+            dir = hands.WeaponDirection;
 
             if (dir.sqrMagnitude < 0.0001f)
                 return false;
@@ -178,54 +150,5 @@ namespace BodyCamera
             return true;
         }
 
-        private static PropertyInfo Find(Type t, string name, BindingFlags flags)
-        {
-            for (Type x = t; x != null; x = x.BaseType)
-            {
-                PropertyInfo p = x.GetProperty(name, flags | BindingFlags.DeclaredOnly);
-
-                if (p != null)
-                    return p;
-            }
-
-            return null;
-        }
-
-        private static int Mask()
-        {
-            if (_maskLookup)
-                return _mask;
-
-            _maskLookup = true;
-            _mask = Get("HighPolyWithTerrainMask") | Get("HitColliderMask");
-
-            if (_mask == 0)
-                _mask = Physics.DefaultRaycastLayers;
-
-            return _mask;
-        }
-
-        private static int Get(string field)
-        {
-            try
-            {
-                Type type = typeof(Player).Assembly.GetType("LayersMaskController");
-                FieldInfo f = type != null
-                    ? type.GetField(field, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                    : null;
-                object value = f != null ? f.GetValue(null) : null;
-
-                if (value is LayerMask)
-                    return ((LayerMask)value).value;
-
-                if (value is int)
-                    return (int)value;
-            }
-            catch
-            {
-            }
-
-            return 0;
-        }
     }
 }

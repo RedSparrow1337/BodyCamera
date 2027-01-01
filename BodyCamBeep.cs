@@ -79,7 +79,7 @@ namespace BodyCamera
         internal static void BindConfig()
         {
             CfgEnabled = ConfigMigration.Bind(
-                Plugin.SecOverlay, "Toggle Sound", true,
+                Plugin.SecOverlay, "Toggle Sound", false,
                 "Beep when BodyCam turns on, lower beep when it turns off.",
                 null, 74, Plugin.SecGeneral, "Toggle Sound");
 

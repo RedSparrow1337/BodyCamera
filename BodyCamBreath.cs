@@ -4,13 +4,14 @@ using System.Reflection;
 using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace BodyCamera
 {
     internal sealed class BodyCamBreath : MonoBehaviour
     {
+        public BodyCamBreath(System.IntPtr ptr) : base(ptr) { }
         internal static ConfigEntry<float> CfgVolume;
 
         internal static void BindConfig()
@@ -112,7 +113,7 @@ namespace BodyCamera
             {
             }
 
-            if (!ReferenceEquals(player, _player))
+            if (!Interop.Same(player, _player))
             {
                 _player = player;
                 _hasLastPos = false;
@@ -135,7 +136,7 @@ namespace BodyCamera
             try
             {
                 started = Plugin.StartedWorld != null &&
-                          ReferenceEquals(Plugin.StartedWorld, Singleton<GameWorld>.Instance);
+                          Interop.Same(Plugin.StartedWorld, Singleton<GameWorld>.Instance);
             }
             catch
             {
@@ -364,8 +365,8 @@ namespace BodyCamera
         {
             try
             {
-                var data = new float[clip.samples * clip.channels];
-                clip.GetData(data, 0);
+                var data = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<float>(clip.samples * clip.channels);
+                if (!clip.GetData(data, 0)) return;
                 float peak = 0f;
 
                 for (int i = 0; i < data.Length; i++)
@@ -520,7 +521,7 @@ namespace BodyCamera
                 "Play",
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
                 null,
-                new[] { typeof(EPhraseTrigger), typeof(ETagStatus), typeof(bool), typeof(int?) },
+                new[] { typeof(EPhraseTrigger), typeof(ETagStatus), typeof(bool), typeof(Il2CppSystem.Nullable<int>), typeof(ETagFilter) },
                 null);
         }
 
@@ -534,7 +535,7 @@ namespace BodyCamera
             {
                 var main = Singleton<GameWorld>.Instance?.MainPlayer;
 
-                if (main == null || !ReferenceEquals(main.Speaker, __instance))
+                if (main == null || !Interop.Same(main.Speaker, __instance))
                     return true;
             }
             catch

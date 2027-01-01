@@ -5,7 +5,7 @@ using BepInEx.Configuration;
 using EFT;
 using EFT.InventoryLogic;
 using EFT.Visual;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -33,10 +33,11 @@ namespace BodyCamera
             Head,
             Helmet,
             Backpack,
-            Weapons
+            Weapons,
+            Legs
         }
 
-        private const int GroupCount = 6;
+        private const int GroupCount = 7;
 
         private sealed class Copy
         {
@@ -139,6 +140,39 @@ namespace BodyCamera
         private static bool ShowBackpack() { return _third ? On(CfgBackpack) : On(CfgFpBackpack); }
         private static bool ShowWeapons() { return _third ? On(CfgWeapons) : On(CfgFpWeapons); }
 
+        private static readonly List<SkinnedMeshRenderer> _legSources = new();
+        private static readonly Dictionary<SkinnedMeshRenderer, ShadowCastingMode> _legShadows = new();
+        private static bool _warnedLegs;
+
+        // Only suppress the normal leg pass while its full-body copy is visible.
+        // Leave the original shadow and restore each LOD's mode on exit.
+        private static void RestoreLegs()
+        {
+            foreach (var pair in _legShadows)
+                if (pair.Key != null && pair.Key.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+                    pair.Key.shadowCastingMode = pair.Value;
+            _legShadows.Clear();
+        }
+
+        private static void UpdateLegs()
+        {
+            if (!_third || !_hasLegCopy)
+            {
+                if (_legShadows.Count != 0) RestoreLegs();
+                return;
+            }
+
+            foreach (var source in _legSources)
+            {
+                if (source == null || !source.enabled || !source.gameObject.activeInHierarchy ||
+                    source.shadowCastingMode == ShadowCastingMode.ShadowsOnly) continue;
+                _legShadows[source] = source.shadowCastingMode;
+                source.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+            }
+        }
+
+        private static bool _hasLegCopy;
+
         internal static void Tick(Player player, bool thirdPerson)
         {
             float now = Time.unscaledTime;
@@ -171,7 +205,7 @@ namespace BodyCamera
 
                 object hands = HandsItem(player);
 
-                if (!ReferenceEquals(hands, _handsItem))
+                if (!Interop.Same(hands, _handsItem))
                 {
                     _handsItem = hands;
                     _dirty = true;
@@ -184,6 +218,7 @@ namespace BodyCamera
                     Sync(player);
                 }
 
+                UpdateLegs();
                 UpdateHands();
             }
             catch (Exception ex)
@@ -209,6 +244,9 @@ namespace BodyCamera
         internal static void Clear()
         {
             RestoreHands();
+            RestoreLegs();
+            _legSources.Clear();
+            _hasLegCopy = false;
             ReleaseTextures();
 
             for (int i = 0; i < _copies.Count; i++)
@@ -216,7 +254,10 @@ namespace BodyCamera
                 Renderer c = _copies[i].Clone;
 
                 if (c != null)
+                {
+                    c.forceRenderingOff = true;
                     UnityEngine.Object.Destroy(c.gameObject);
+                }
             }
 
             _copies.Clear();
@@ -250,6 +291,7 @@ namespace BodyCamera
             _failed = false;
             _loggedTextures = false;
             _loggedWeapons = false;
+            _warnedLegs = false;
         }
 
         private static bool SourcesChanged()
@@ -261,13 +303,13 @@ namespace BodyCamera
                 if (c.Source == null || c.Clone == null)
                     return true;
 
-                if (c.Group == Group.Weapons
+                if (c.Group != Group.Legs && (c.Group == Group.Weapons
                         ? !c.Source.gameObject.activeInHierarchy
-                        : !Usable(c.Source))
+                        : !Usable(c.Source)))
                     return true;
 
                 if (c.Skinned &&
-                    ((SkinnedMeshRenderer)c.Source).sharedMesh != ((SkinnedMeshRenderer)c.Clone).sharedMesh)
+                    c.Source.Cast<SkinnedMeshRenderer>().sharedMesh != c.Clone.Cast<SkinnedMeshRenderer>().sharedMesh)
                     return true;
             }
 
@@ -277,7 +319,7 @@ namespace BodyCamera
         private static bool Usable(Renderer r)
         {
             return r != null && r.enabled && r.gameObject.activeInHierarchy &&
-                   (r is SkinnedMeshRenderer || r is MeshRenderer);
+                   (r.TryCast<SkinnedMeshRenderer>() != null || r.TryCast<MeshRenderer>() != null);
         }
 
         private static void Sync(Player player)
@@ -299,7 +341,7 @@ namespace BodyCamera
                 sig = sig * 31 + r.GetInstanceID();
                 sig = sig * 31 + (int)_wanted[i].Value;
 
-                var smr = r as SkinnedMeshRenderer;
+                var smr = r?.TryCast<SkinnedMeshRenderer>();
 
                 if (smr != null && smr.sharedMesh != null)
                     sig = sig * 31 + smr.sharedMesh.GetInstanceID();
@@ -319,11 +361,13 @@ namespace BodyCamera
         private static void CollectWanted(PlayerBody body)
         {
             _wanted.Clear();
+            _legSources.Clear();
 
             if (ShowTorso())
             {
                 AddSkin(body, EBodyModelPart.Body, Group.Torso, false);
-                AddSkin(body, EBodyModelPart.Feet, Group.Torso, true);
+                if (_third) AddLegs(body);
+                else AddSkin(body, EBodyModelPart.Feet, Group.Legs, true);
             }
 
             if (ShowArmor())
@@ -348,12 +392,51 @@ namespace BodyCamera
 
             if (ShowWeapons())
             {
-                bool log = !_loggedWeapons;
-                _loggedWeapons = true;
+                bool log = Plugin.DebugLogging.Value && !_loggedWeapons;
+                if (log) _loggedWeapons = true;
                 AddWeaponSlot(body, EquipmentSlot.FirstPrimaryWeapon, log);
                 AddWeaponSlot(body, EquipmentSlot.SecondPrimaryWeapon, log);
                 AddWeaponSlot(body, EquipmentSlot.Holster, log);
             }
+        }
+
+        private static void AddLegs(PlayerBody body)
+        {
+            // In SPT 5 the local player's pants may be a regular or disabled
+            // renderer. Select one skinned LOD independently of first-person visibility.
+            if (body.BodySkins != null && body.BodySkins.TryGetValue(EBodyModelPart.Feet, out var feet) && feet != null)
+                foreach (Renderer renderer in feet.GetRenderers())
+                    ConsiderLeg(renderer?.TryCast<SkinnedMeshRenderer>());
+
+            if (_legSources.Count == 0)
+                foreach (var renderer in body.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    if (renderer != null && renderer.name.StartsWith("Pants_", StringComparison.OrdinalIgnoreCase))
+                        ConsiderLeg(renderer);
+
+            if (_legSources.Count == 0)
+            {
+                if (!_warnedLegs)
+                    Plugin.Log.LogWarning("[BodyCamera] No skinned leg mesh yet; retrying.");
+                _warnedLegs = true;
+                return;
+            }
+
+            var best = _legSources[0];
+            foreach (var renderer in _legSources)
+                if (renderer.name.EndsWith("lod0", StringComparison.OrdinalIgnoreCase))
+                {
+                    best = renderer;
+                    break;
+                }
+            AddWanted(best, Group.Legs);
+        }
+
+        private static void ConsiderLeg(SkinnedMeshRenderer renderer)
+        {
+            if (renderer == null || renderer.sharedMesh == null ||
+                renderer.name.StartsWith("BodyCam_", StringComparison.Ordinal) ||
+                _legSources.Contains(renderer)) return;
+            _legSources.Add(renderer);
         }
 
         private static void AddSkin(PlayerBody body, EBodyModelPart part, Group group, bool shadowOnly)
@@ -368,7 +451,7 @@ namespace BodyCamera
 
             foreach (Renderer r in skin.GetRenderers())
             {
-                if (Usable(r) && r is SkinnedMeshRenderer)
+                if (Usable(r) && r.TryCast<SkinnedMeshRenderer>() != null)
                 {
                     if (shadowOnly && r.shadowCastingMode != ShadowCastingMode.ShadowsOnly)
                         return;
@@ -389,7 +472,7 @@ namespace BodyCamera
             if (!body.SlotViews.TryGetByKey(slot, out view) || view == null)
                 return;
 
-            Renderer[] list = view.Renderers;
+            var list = view.Renderers;
 
             if (list == null)
                 return;
@@ -419,9 +502,8 @@ namespace BodyCamera
             }
 
             object item = view.ContainedItem;
-            object model = view.Model;
-            GameObject go = model as GameObject ?? (model is Component ? ((Component)model).gameObject : null);
-            bool inHands = item != null && ReferenceEquals(item, _handsItem);
+            GameObject go = view.Model;
+            bool inHands = item != null && Interop.Same(item, _handsItem);
 
             _tmpRenderers.Clear();
 
@@ -435,7 +517,7 @@ namespace BodyCamera
             }
 
             if (_tmpRenderers.Count == 0 && go != null)
-                go.GetComponentsInChildren(true, _tmpRenderers);
+                _tmpRenderers.AddRange(go.GetComponentsInChildren<Renderer>(true));
 
             int enabled = 0, taken = 0;
 
@@ -445,7 +527,8 @@ namespace BodyCamera
                 {
                     Renderer r = _tmpRenderers[i];
 
-                    if (r == null || !(r is SkinnedMeshRenderer || r is MeshRenderer))
+                    if (r == null || r.name.StartsWith("BodyCam_", StringComparison.Ordinal) ||
+                        (r.TryCast<SkinnedMeshRenderer>() == null && r.TryCast<MeshRenderer>() == null))
                         continue;
 
                     if (r.enabled)
@@ -499,7 +582,7 @@ namespace BodyCamera
                 return true;
 
             HashSet<Renderer> set;
-            LOD[] lods = g.GetLODs();
+            var lods = g.GetLODs();
 
             if (!_lod0.TryGetValue(g, out set))
             {
@@ -537,10 +620,14 @@ namespace BodyCamera
 
         private static void Rebuild(PlayerBody body)
         {
+            RestoreLegs();
             for (int i = 0; i < _copies.Count; i++)
             {
                 if (_copies[i].Clone != null)
+                {
+                    _copies[i].Clone.forceRenderingOff = true;
                     UnityEngine.Object.Destroy(_copies[i].Clone.gameObject);
+                }
             }
 
             _copies.Clear();
@@ -567,7 +654,7 @@ namespace BodyCamera
             {
                 Renderer src = _wanted[i].Key;
                 Group group = _wanted[i].Value;
-                var smr = src as SkinnedMeshRenderer;
+                var smr = src?.TryCast<SkinnedMeshRenderer>();
                 Renderer clone;
 
                 if (smr != null)
@@ -581,7 +668,7 @@ namespace BodyCamera
                 }
                 else
                 {
-                    clone = CloneRigid((MeshRenderer)src, layer);
+                    clone = CloneRigid(src.Cast<MeshRenderer>(), layer);
                 }
 
                 if (clone == null)
@@ -589,17 +676,21 @@ namespace BodyCamera
 
                 _copies.Add(new Copy { Source = src, Clone = clone, Group = group, Skinned = smr != null });
                 counts[(int)group]++;
+                if (group == Group.Legs && Plugin.DebugLogging.Value)
+                    Plugin.Log.LogInfo($"[BodyCamera] Leg mesh {src.name}, source enabled={src.enabled}, mode={src.shadowCastingMode}, layer={layer}.");
             }
 
             _hasTorsoCopy = counts[(int)Group.Torso] > 0;
+            _hasLegCopy = counts[(int)Group.Legs] > 0;
             RequestFullTextures();
             RefreshBlocks();
 
-            Plugin.Log.LogInfo(
-                "[BodyCamera] Body view (" + (_third ? "third" : "first") + " person): torso " + counts[0] +
-                ", armor " + counts[1] + ", head " + counts[2] +
-                ", helmet " + counts[3] + ", backpack " + counts[4] +
-                ", weapons " + counts[5] + " renderers.");
+            if (Plugin.DebugLogging.Value)
+                Plugin.Log.LogInfo(
+                    "[BodyCamera] Body view (" + (_third ? "third" : "first") + " person): torso " + counts[0] +
+                    ", legs " + counts[(int)Group.Legs] + ", armor " + counts[1] + ", head " + counts[2] +
+                    ", helmet " + counts[3] + ", backpack " + counts[4] +
+                    ", weapons " + counts[5] + " renderers.");
         }
 
         private static Renderer CloneSkinned(SkinnedMeshRenderer src, int layer, Transform[] bones)
@@ -620,6 +711,7 @@ namespace BodyCamera
             smr.bones = bones ?? src.bones;
             smr.rootBone = src.rootBone;
             smr.quality = src.quality;
+            smr.localBounds = src.localBounds;
             smr.updateWhenOffscreen = true;
             smr.shadowCastingMode = ShadowCastingMode.Off;
             smr.receiveShadows = src.receiveShadows;
@@ -834,7 +926,7 @@ namespace BodyCamera
             {
                 Copy c = _copies[i];
 
-                if ((c.Group != Group.Torso && c.Group != Group.Head) || c.Clone == null)
+                if ((c.Group != Group.Torso && c.Group != Group.Head && c.Group != Group.Legs) || c.Clone == null)
                     continue;
 
                 Material[] mats = c.Clone.sharedMaterials;
@@ -850,12 +942,12 @@ namespace BodyCamera
 
                     for (int t = 0; t < ids.Length; t++)
                     {
-                        var tex = mat.GetTexture(ids[t]) as Texture2D;
+                        var tex = mat.GetTexture(ids[t])?.TryCast<Texture2D>();
 
                         if (tex == null || !tex.streamingMipmaps || _fullTextures.Contains(tex))
                             continue;
 
-                        if (!_loggedTextures)
+                        if (Plugin.DebugLogging.Value && !_loggedTextures)
                         {
                             _loggedTextures = true;
                             Plugin.Log.LogInfo(
@@ -898,8 +990,6 @@ namespace BodyCamera
         private static bool _off;
         private static bool _keepVision = true;
         private static bool _forcing;
-        private static FieldInfo _holders;
-        private static bool _holdersLooked;
 
         internal static void Tick(Camera cam, bool third)
         {
@@ -950,7 +1040,7 @@ namespace BodyCamera
 
             for (int i = 0; i < _vision.Length; i++)
             {
-                if (ReferenceEquals(_vision[i], b))
+                if (Interop.Same(_vision[i], b))
                     _real[i] = on;
             }
         }
@@ -1108,20 +1198,7 @@ namespace BodyCamera
         {
             try
             {
-                if (!_holdersLooked)
-                {
-                    _holdersLooked = true;
-                    _holders = typeof(BSG.CameraEffects.TextureMask).GetField(
-                        "_textureMaskHolders", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                }
-
-                object set = _holders != null ? _holders.GetValue(mask) : null;
-
-                if (set == null)
-                    return -1;
-
-                PropertyInfo count = set.GetType().GetProperty("Count");
-                return count != null ? (int)count.GetValue(set, null) : -1;
+                return mask.TryCast<BSG.CameraEffects.TextureMask>()?._textureMaskHolders?.Count ?? -1;
             }
             catch
             {

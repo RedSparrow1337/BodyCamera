@@ -146,7 +146,7 @@ namespace BodyCamera
             return BodyCamFontData.CapHeight * size / BodyCamFontData.RenderSize;
         }
 
-        internal static void Draw(string text, float x, float y, float size, Color color)
+        internal static void Draw(string text, float x, float y, float size, Color color, OverlayCurve curve = default)
         {
             if (string.IsNullOrEmpty(text) || !Load())
                 return;
@@ -161,7 +161,8 @@ namespace BodyCamera
 
                 if (g.W > 0f && text[i] != ' ')
                     GUI.DrawTextureWithTexCoords(
-                        new Rect(Mathf.Round(x + g.Ox * k), Mathf.Round(baseline + g.Oy * k),
+                        new Rect(Mathf.Round(x + g.Ox * k), Mathf.Round(baseline + g.Oy * k +
+                            curve.Offset(x + g.Adv * k * 0.5f, y + size * 0.5f)),
                                  Mathf.Round(g.W * k), Mathf.Round(g.H * k)),
                         _tex, g.Uv, true);
 
@@ -169,7 +170,7 @@ namespace BodyCamera
             }
         }
 
-        internal static void DrawVhs(string text, float x, float y, float size, Color color, float alpha)
+        internal static void DrawVhs(string text, float x, float y, float size, Color color, float alpha, OverlayCurve curve)
         {
             if (alpha <= 0.001f)
                 return;
@@ -177,10 +178,10 @@ namespace BodyCamera
             float o = Mathf.Max(1f, Mathf.Round(size / 18f));
             float f = Mathf.Max(1f, Mathf.Round(size / 30f));
 
-            Draw(text, x + o, y + o, size, Fade(ShadowColor, alpha));
-            Draw(text, x - f, y, size, Fade(Pink, alpha));
-            Draw(text, x + f, y, size, Fade(Cyan, alpha));
-            Draw(text, x, y, size, Fade(color, alpha));
+            Draw(text, x + o, y + o, size, Fade(ShadowColor, alpha), curve);
+            Draw(text, x - f, y, size, Fade(Pink, alpha), curve);
+            Draw(text, x + f, y, size, Fade(Cyan, alpha), curve);
+            Draw(text, x, y, size, Fade(color, alpha), curve);
         }
 
         private static Color Fade(Color c, float a)
